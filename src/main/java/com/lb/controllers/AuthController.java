@@ -6,6 +6,7 @@ import com.lb.dto.req.JwtRequest;
 import com.lb.dto.req.UserRequestDto;
 import com.lb.dto.resp.JwtResponse;
 import com.lb.dto.resp.UserResponseDto;
+import com.lb.entity.UserEntity;
 import com.lb.exp.UserAlreadyExistsException;
 import com.lb.service.UserService;
 import org.slf4j.Logger;
@@ -87,10 +88,10 @@ public class AuthController {
         this.doAuthenticate(jwtRequest.getEmail(), jwtRequest.getPassword());
 
         // 登录成功后加载用户信息
-        UserDetails userDetails = userDetailsService.loadUserByUsername(jwtRequest.getEmail());
+        UserEntity userDetails = (UserEntity)userDetailsService.loadUserByUsername(jwtRequest.getEmail());
         // 生成 JWT
         String token = this.helper.generateToken(userDetails);
-        JwtResponse jwtResponse = JwtResponse.builder().token(token).build();
+        JwtResponse jwtResponse = JwtResponse.builder().token(token).userDetails(userDetails).build();
 
         logger.info("用户 [{}] 登录成功，已生成 JWT Token。", jwtRequest.getEmail());
         return new ResponseEntity<>(jwtResponse, HttpStatus.OK);

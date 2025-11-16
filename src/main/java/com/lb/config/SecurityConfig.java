@@ -2,6 +2,7 @@ package com.lb.config;
 
 import com.lb.Auth.JWTAuthenticationEntryPoint;
 import com.lb.Auth.JwtAuthenticationFilter;
+import jakarta.annotation.Resource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,13 +16,14 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 
 @Configuration
 public class SecurityConfig {
-    @Autowired
+
+    @Resource
     private JWTAuthenticationEntryPoint jwtAuthenticationEntryPoint;
-    @Autowired
+    @Resource
     private JwtAuthenticationFilter jwtAuthenticationFilter;
-    @Autowired
+    @Resource
     private UserDetailsService userDetailService;
-    @Autowired
+    @Resource
     private PasswordEncoder passwordEncoder;
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -33,6 +35,7 @@ public class SecurityConfig {
                         requestMatchers("/home").permitAll().
                         requestMatchers("/auth/login").permitAll().
                         requestMatchers("/auth/create").permitAll().
+                        requestMatchers("/ws/**").authenticated(). // WebSocket端点需要认证
                         anyRequest().authenticated())
                 .exceptionHandling(exceptionHandling -> exceptionHandling.authenticationEntryPoint(jwtAuthenticationEntryPoint)) // if any exception came
                 .sessionManagement(sessionManagement -> sessionManagement.sessionCreationPolicy(SessionCreationPolicy.STATELESS)); // nothing to save on server

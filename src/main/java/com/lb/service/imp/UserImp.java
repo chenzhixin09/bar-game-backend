@@ -5,7 +5,7 @@ import com.lb.dto.req.UserRequestDto;
 import com.lb.dto.resp.UserResponseDto;
 import com.lb.entity.UserEntity;
 import com.lb.exp.UserAlreadyExistsException;
-import com.lb.repo.UserRepo;
+import com.lb.mapper.UserMapper;
 import com.lb.service.UserService;
 import org.modelmapper.ModelMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
 public class UserImp implements UserService {
 
     @Autowired
-    private UserRepo userRepo;
+    private UserMapper UserMapper;
 
     @Autowired
     private ModelMapper modelMapper;
@@ -29,7 +29,7 @@ public class UserImp implements UserService {
 
     @Override
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-        UserEntity user = userRepo.findByEmail(username);
+        UserEntity user = UserMapper.findByEmail(username);
         if (user == null) {
             throw new UsernameNotFoundException("用户不存在");
         }
@@ -43,7 +43,7 @@ public class UserImp implements UserService {
 
     @Override
     public List<UserResponseDto> getAllUser() {
-        List<UserEntity> userList = userRepo.selectList(null);
+        List<UserEntity> userList = UserMapper.selectList(null);
         return userList.stream()
                 .map(this::userEntityToUserRespDto)
                 .collect(Collectors.toList());
@@ -51,14 +51,14 @@ public class UserImp implements UserService {
 
     @Override
     public UserResponseDto createUser(UserRequestDto userRequestDto) {
-        UserEntity foundUser = userRepo.findByEmail(userRequestDto.getEmail());
+        UserEntity foundUser = UserMapper.findByEmail(userRequestDto.getEmail());
         if (foundUser != null) {
             throw new UserAlreadyExistsException("邮箱 " + userRequestDto.getEmail() + " 已存在");
         }
 
         UserEntity user = this.userReqDtoToUserEntity(userRequestDto);
         user.setPassword(authConfig.passwordEncoder().encode(user.getPassword()));
-        userRepo.insert(user);
+        UserMapper.insert(user);
         return this.userEntityToUserRespDto(user);
     }
 
