@@ -1,4 +1,4 @@
-package com.lb.websocket;
+package com.lb.manager;
 
 import com.lb.entity.room.Player;
 import lombok.extern.slf4j.Slf4j;
@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * WebSocket连接管理器
  * 职责：管理WebSocket连接和玩家对象的映射关系，提供连接的增删改查功能
+ * 注意：房间管理功能已移至RoomManager，此类只负责底层连接管理
  *
  * @author LiarBar
  * @version 1.0
@@ -25,12 +26,9 @@ import java.util.concurrent.TimeUnit;
 public class ConnectionManager {
 
     // 核心数据结构：连接存储
-    private final Map<String, WebSocketSession> connections = new ConcurrentHashMap<>();
-    private final Map<String, Player> connectedPlayers = new ConcurrentHashMap<>();
-    private final Map<Long, String> playerIdToConnectionId = new ConcurrentHashMap<>();
-
-    // 房间管理：按房间ID分组连接
-    private final Map<Long, Set<String>> roomConnections = new ConcurrentHashMap<>();
+    private final Map<String, WebSocketSession> connections = new ConcurrentHashMap<>();//连接id->websocket对象
+    private final Map<String, Player> connectedPlayers = new ConcurrentHashMap<>();//连接id->玩家对象
+    private final Map<Long, String> playerIdToConnectionId = new ConcurrentHashMap<>();//玩家id->连接id
 
     // 心跳检测
     private final ScheduledExecutorService heartbeatExecutor = Executors.newScheduledThreadPool(1);
@@ -87,11 +85,6 @@ public class ConnectionManager {
         if (player != null) {
             connections.remove(connectionId);
             playerIdToConnectionId.remove(player.getUserId());
-
-            // 从房间连接中移除
-            if (player.getRoomId() != null) {
-                removePlayerFromRoom(player.getRoomId(), connectionId);
-            }
 
             // 设置玩家为离线状态
             player.setOffline();
@@ -156,113 +149,6 @@ public class ConnectionManager {
         return connectionId != null ? connectedPlayers.get(connectionId) : null;
     }
 
-    // ==================== 房间管理方法 ====================
-
-    /**
-     * 玩家加入房间
-     *
-     * @param userId 用户ID
-     * @param roomId 房间ID
-     */
-    public void joinRoom(Long userId, Long roomId) {
-        String connectionId = playerIdToConnectionId.get(userId);
-        if (connectionId != null) {
-            Player player = connectedPlayers.get(connectionId);
-            if (player != null) {
-                // 如果玩家已在其他房间，先离开
-                if (player.getRoomId() != null && !player.getRoomId().equals(roomId)) {
-                    leaveRoom(userId);
-                }
-
-                // 加入新房间
-                player.joinRoom(roomId);
-                addPlayerToRoom(roomId, connectionId);
-
-                log.info("玩家[{}]加入房间[{}]", userId, roomId);
-            }
-        }
-    }
-
-    /**
-     * 玩家离开房间
-     *
-     * @param userId 用户ID
-     */
-    public void leaveRoom(Long userId) {
-        String connectionId = playerIdToConnectionId.get(userId);
-        if (connectionId != null) {
-            Player player = connectedPlayers.get(connectionId);
-            if (player != null && player.getRoomId() != null) {
-                Long roomId = player.getRoomId();
-
-                // 从房间中移除
-                removePlayerFromRoom(roomId, connectionId);
-
-                // 更新玩家状态
-                player.leaveRoom();
-
-                log.info("玩家[{}]离开房间[{}]", userId, roomId);
-            }
-        }
-    }
-
-    /**
-     * 获取房间内的所有连接
-     *
-     * @param roomId 房间ID
-     * @return 房间内所有连接的会话集合
-     */
-    public Set<WebSocketSession> getRoomConnections(Long roomId) {
-        Set<String> connectionIds = roomConnections.get(roomId);
-        if (connectionIds == null) {
-            return Collections.emptySet();
-        }
-
-        Set<WebSocketSession> sessions = new HashSet<>();
-        for (String connectionId : connectionIds) {
-            WebSocketSession session = connections.get(connectionId);
-            if (session != null && session.isOpen()) {
-                sessions.add(session);
-            }
-        }
-
-        return sessions;
-    }
-
-    /**
-     * 获取房间内的所有玩家
-     *
-     * @param roomId 房间ID
-     * @return 房间内所有玩家集合
-     */
-    public Set<Player> getRoomPlayers(Long roomId) {
-        Set<String> connectionIds = roomConnections.get(roomId);
-        if (connectionIds == null) {
-            return Collections.emptySet();
-        }
-
-        Set<Player> players = new HashSet<>();
-        for (String connectionId : connectionIds) {
-            Player player = connectedPlayers.get(connectionId);
-            if (player != null && player.isOnline()) {
-                players.add(player);
-            }
-        }
-
-        return players;
-    }
-
-    /**
-     * 获取房间内在线玩家数量
-     *
-     * @param roomId 房间ID
-     * @return 在线玩家数量
-     */
-    public int getRoomPlayerCount(Long roomId) {
-        Set<Player> players = getRoomPlayers(roomId);
-        return (int) players.stream().filter(Player::isOnline).count();
-    }
-
     // ==================== 消息发送方法 ====================
 
     /**
@@ -296,29 +182,6 @@ public class ConnectionManager {
     public boolean sendMessageToUser(Long userId, String message) {
         String connectionId = playerIdToConnectionId.get(userId);
         return connectionId != null && sendMessage(connectionId, message);
-    }
-
-    /**
-     * 广播消息给房间内所有玩家
-     *
-     * @param roomId 房间ID
-     * @param message 消息内容
-     * @return 成功发送的连接数量
-     */
-    public int broadcastToRoom(Long roomId, String message) {
-        Set<WebSocketSession> sessions = getRoomConnections(roomId);
-        int successCount = 0;
-
-        for (WebSocketSession session : sessions) {
-            try {
-                session.sendMessage(new TextMessage(message));
-                successCount++;
-            } catch (Exception e) {
-                log.error("广播消息失败: roomId={}, error={}", roomId, e.getMessage());
-            }
-        }
-
-        return successCount;
     }
 
     /**
@@ -402,7 +265,6 @@ public class ConnectionManager {
         Map<String, Object> stats = new HashMap<>();
         stats.put("totalConnections", connections.size());
         stats.put("onlinePlayers", getOnlinePlayerCount());
-        stats.put("roomCount", roomConnections.size());
 
         // 按状态统计玩家
         Map<String, Long> playerStats = new HashMap<>();
@@ -477,28 +339,6 @@ public class ConnectionManager {
     // ==================== 辅助方法 ====================
 
     /**
-     * 添加玩家到房间连接集合
-     */
-    private void addPlayerToRoom(Long roomId, String connectionId) {
-        roomConnections.computeIfAbsent(roomId, k -> ConcurrentHashMap.newKeySet())
-                      .add(connectionId);
-    }
-
-    /**
-     * 从房间连接集合中移除玩家
-     */
-    private void removePlayerFromRoom(Long roomId, String connectionId) {
-        Set<String> connections = roomConnections.get(roomId);
-        if (connections != null) {
-            connections.remove(connectionId);
-            // 如果房间为空，移除房间记录
-            if (connections.isEmpty()) {
-                roomConnections.remove(roomId);
-            }
-        }
-    }
-
-    /**
      * 清理所有连接（应用关闭时调用）
      */
     public void cleanup() {
@@ -517,7 +357,6 @@ public class ConnectionManager {
         connections.clear();
         connectedPlayers.clear();
         playerIdToConnectionId.clear();
-        roomConnections.clear();
 
         // 关闭心跳检测线程池
         heartbeatExecutor.shutdown();
@@ -544,7 +383,6 @@ public class ConnectionManager {
 
         if (player != null) {
             info.put("userId", player.getUserId());
-            info.put("roomId", player.getRoomId());
             info.put("status", player.getStatusDescription());
             info.put("location", player.getLocationDescription());
             info.put("isOnline", player.isOnline());

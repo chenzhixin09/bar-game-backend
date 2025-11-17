@@ -33,5 +33,7 @@ public class OnlineListResponse {
 
         /** 位置描述（对应 map 中的 "location"，如：大厅/房间-888） */
         private String location;
+
+        private String nickName;
     }
 }

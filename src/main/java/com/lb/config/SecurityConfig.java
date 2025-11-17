@@ -35,7 +35,7 @@ public class SecurityConfig {
                         requestMatchers("/home").permitAll().
                         requestMatchers("/auth/login").permitAll().
                         requestMatchers("/auth/create").permitAll().
-                        requestMatchers("/ws/**").authenticated(). // WebSocket端点需要认证
+                        requestMatchers("/ws/**").permitAll(). // WebSocket端点放行，由握手拦截器处理认证
                         anyRequest().authenticated())
                 .exceptionHandling(exceptionHandling -> exceptionHandling.authenticationEntryPoint(jwtAuthenticationEntryPoint)) // if any exception came
                 .sessionManagement(sessionManagement -> sessionManagement.sessionCreationPolicy(SessionCreationPolicy.STATELESS)); // nothing to save on server

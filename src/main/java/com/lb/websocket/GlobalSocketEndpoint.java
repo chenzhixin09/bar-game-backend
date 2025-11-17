@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lb.dispatcher.Dispatcher;
 import com.lb.entity.UserEntity;
 import com.lb.entity.room.Player;
+import com.lb.manager.ConnectionManager;
 import com.lb.mapper.UserMapper;
 import com.lb.message.VO.hall.OnlineListResponse;
 import com.lb.message.WebSocketMsg;
@@ -68,23 +69,27 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
      */
     private Long getUserIdFromSession(WebSocketSession session) {
         try {
-            // 尝试从会话属性中获取用户ID（在握手时设置）
+            // 优先从会话属性中获取用户ID（在握手时设置）
             Object userIdAttr = session.getAttributes().get("userId");
             if (userIdAttr != null) {
-                String userIdentifier = userIdAttr.toString();
-
                 try {
-                    return Long.parseLong(userIdentifier);
+                    return Long.parseLong(userIdAttr.toString());
                 } catch (NumberFormatException e) {
-                    // 如果不是数字，说明是用户名（邮箱），需要查询数据库获取ID
-                    UserEntity user = userMapper.findByEmail(userIdentifier);
-                    if (user != null) {
-                        return user.getId();
-                    }
+                    log.warn("会话属性中的userId不是有效数字: {}", userIdAttr);
                 }
             }
 
-            // 如果会话属性中没有，尝试从Spring Security上下文获取
+            // 如果没有用户ID，尝试获取用户名并查询数据库
+            Object usernameAttr = session.getAttributes().get("username");
+            if (usernameAttr != null) {
+                String username = usernameAttr.toString();
+                UserEntity user = userMapper.findByEmail(username);
+                if (user != null) {
+                    return user.getId();
+                }
+            }
+
+            // 兜底方案：如果会话属性中没有，尝试从Spring Security上下文获取
             SecurityContext context = SecurityContextHolder.getContext();
             Authentication authentication = context.getAuthentication();
             if (authentication != null && authentication.isAuthenticated()) {
@@ -200,7 +205,15 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
             }
 
             // 解析消息类型并处理
-            WebSocketMsg<?> msg = objectMapper.readValue(messageContent, WebSocketMsg.class);
+            WebSocketMsg<?> msg;
+            try {
+                msg = objectMapper.readValue(messageContent, WebSocketMsg.class);
+            } catch (Exception parseException) {
+                // 捕获消息解析错误，可能是未知的命令类型
+                log.warn("收到无法解析的消息，可能是未实现的功能: userId={}, message={}", userId, messageContent);
+                // 对于未知消息，只记录警告日志，不返回错误给客户端，避免前端处理复杂化
+                return;
+            }
 
             WebSocketMsg<?> res = dispatcher.dispatch(msg, session);
 
@@ -275,6 +288,7 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
                 player.setUserId(userId);
                 player.setUsername(user.getUsername());
                 player.enterLobby();
+                player.setNickName(user.getName());
                 log.info("创建新的Player对象: userId={}, username={}", userId, user.getUsername());
             } else {
                 // 更新现有Player对象状态
@@ -324,6 +338,7 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
                     userInfo.setUsername(player.getUsername());
                     userInfo.setStatus(player.getStatusDescription());
                     userInfo.setLocation(player.getLocationDescription());
+                    userInfo.setNickName(player.getNickName());
                     return userInfo;
                 })
                 .collect(Collectors.toList());

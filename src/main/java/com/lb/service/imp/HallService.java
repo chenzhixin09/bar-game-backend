@@ -5,8 +5,7 @@ import com.lb.message.VO.hall.OnlineListResponse;
 import com.lb.message.WebSocketMsg;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
-import com.lb.websocket.ConnectionManager;
-import jakarta.websocket.Session;
+import com.lb.manager.ConnectionManager;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -43,6 +42,7 @@ public class HallService {
                     userInfo.setUsername(player.getUsername());
                     userInfo.setStatus(player.getStatusDescription());
                     userInfo.setLocation(player.getLocationDescription());
+                    userInfo.setNickName(player.getNickName());
                     return userInfo;
                 })
                 .collect(Collectors.toList());
