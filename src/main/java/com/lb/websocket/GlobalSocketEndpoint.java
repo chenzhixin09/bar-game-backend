@@ -62,53 +62,6 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
         GlobalSocketEndpoint.connectionManager = connectionManager;
     }
 
-
-    /**
-     * 从WebSocket会话中获取用户ID
-     * 用户信息在握手时通过拦截器存储在会话属性中
-     */
-    private Long getUserIdFromSession(WebSocketSession session) {
-        try {
-            // 优先从会话属性中获取用户ID（在握手时设置）
-            Object userIdAttr = session.getAttributes().get("userId");
-            if (userIdAttr != null) {
-                try {
-                    return Long.parseLong(userIdAttr.toString());
-                } catch (NumberFormatException e) {
-                    log.warn("会话属性中的userId不是有效数字: {}", userIdAttr);
-                }
-            }
-
-            // 如果没有用户ID，尝试获取用户名并查询数据库
-            Object usernameAttr = session.getAttributes().get("username");
-            if (usernameAttr != null) {
-                String username = usernameAttr.toString();
-                UserEntity user = userMapper.findByEmail(username);
-                if (user != null) {
-                    return user.getId();
-                }
-            }
-
-            // 兜底方案：如果会话属性中没有，尝试从Spring Security上下文获取
-            SecurityContext context = SecurityContextHolder.getContext();
-            Authentication authentication = context.getAuthentication();
-            if (authentication != null && authentication.isAuthenticated()) {
-                String username = authentication.getName();
-                // 根据用户名（邮箱）查询用户ID
-                UserEntity user = userMapper.findByEmail(username);
-                if (user != null) {
-                    return user.getId();
-                }
-            }
-
-            log.warn("无法从会话中获取用户ID");
-            return null;
-        } catch (Exception e) {
-            log.error("获取用户ID时发生异常: {}", e.getMessage(), e);
-            return null;
-        }
-    }
-
     /**
      * 连接建立时调用
      */
@@ -134,7 +87,7 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
             }
 
             // 2. 创建Player对象
-            Player player = createOrUpdatePlayer(userId, user);
+            Player player = createOrUpdatePlayer(userId, user); //关键逻辑，此处判断用户是重连还是首次连接
             if (player == null) {
                 log.error("创建Player对象失败: userId={}", userId);
                 sendErrorMessage(session, "创建玩家对象失败");
@@ -144,7 +97,7 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
 
             // 3. 使用ConnectionManager管理连接
             String connectionId = session.getId();
-            connectionManager.addConnection(connectionId, session, player);
+            connectionManager.addConnection(connectionId, session, player);//无论是重连还是新建连接都是
 
             // 4. 向当前连接发送欢迎消息
             sendWelcomeMessage(session, user);
@@ -167,6 +120,7 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
 
     /**
      * 连接关闭时调用
+     * 处理断线，但保留玩家状态以支持重连
      */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
@@ -175,10 +129,17 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
 
         try {
             String connectionId = session.getId();
-            Player player = connectionManager.removeConnection(connectionId);
 
-            if (player != null) {
-                log.info("玩家离线: userId={}, username={}", userId, player.getUserId());
+            // 移除连接，但用户状态保留在UserStateManager中
+            Long disconnectedUserId = connectionManager.removeConnection(connectionId);
+
+            if (disconnectedUserId != null) {
+                log.info("玩家断线: userId={}, 状态保留", disconnectedUserId);
+
+                // TODO: 这里可以添加具体的业务处理逻辑
+                // 例如：如果用户在游戏中，可以暂停游戏
+                // 例如：如果用户是房主，可以临时转让房主身份
+                // 例如：发送断线通知给其他玩家
             }
 
             // 广播更新后的在线用户列表
@@ -254,6 +215,52 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
     // ==================== 私有辅助方法 ====================
 
     /**
+     * 从WebSocket会话中获取用户ID
+     * 用户信息在握手时通过拦截器存储在会话属性中
+     */
+    private Long getUserIdFromSession(WebSocketSession session) {
+        try {
+            // 优先从会话属性中获取用户ID（在握手时设置）
+            Object userIdAttr = session.getAttributes().get("userId");
+            if (userIdAttr != null) {
+                try {
+                    return Long.parseLong(userIdAttr.toString());
+                } catch (NumberFormatException e) {
+                    log.warn("会话属性中的userId不是有效数字: {}", userIdAttr);
+                }
+            }
+
+            // 如果没有用户ID，尝试获取用户名并查询数据库
+            Object usernameAttr = session.getAttributes().get("username");
+            if (usernameAttr != null) {
+                String username = usernameAttr.toString();
+                UserEntity user = userMapper.findByEmail(username);
+                if (user != null) {
+                    return user.getId();
+                }
+            }
+
+            // 兜底方案：如果会话属性中没有，尝试从Spring Security上下文获取
+            SecurityContext context = SecurityContextHolder.getContext();
+            Authentication authentication = context.getAuthentication();
+            if (authentication != null && authentication.isAuthenticated()) {
+                String username = authentication.getName();
+                // 根据用户名（邮箱）查询用户ID
+                UserEntity user = userMapper.findByEmail(username);
+                if (user != null) {
+                    return user.getId();
+                }
+            }
+
+            log.warn("无法从会话中获取用户ID");
+            return null;
+        } catch (Exception e) {
+            log.error("获取用户ID时发生异常: {}", e.getMessage(), e);
+            return null;
+        }
+    }
+
+    /**
      * 验证用户有效性
      */
     private UserEntity validateUser(Long userId) {
@@ -277,24 +284,32 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
 
     /**
      * 创建或更新Player对象
+     * 支持断线重连：保留原有状态，只更新连接相关状态
      */
     private Player createOrUpdatePlayer(Long userId, UserEntity user) {
         try {
             Player player = connectionManager.getPlayerByUserId(userId);
 
             if (player == null) {
-                // 创建新的Player对象
+                // 首次连接：创建新的Player对象
                 player = new Player();
                 player.setUserId(userId);
                 player.setUsername(user.getUsername());
-                player.enterLobby();
                 player.setNickName(user.getName());
+                player.enterLobby(); // 进入大厅
                 log.info("创建新的Player对象: userId={}, username={}", userId, user.getUsername());
             } else {
-                // 更新现有Player对象状态
+                // 断线重连：保留原有状态，只更新连接状态和基本信息
+                log.info("断线重连: userId={}, username={}, 原状态={}, 房间ID={}",
+                        userId, user.getUsername(), player.getStatusDescription(), player.getRoomId());
+
+                // 更新用户名等可能变化的信息
                 player.setUsername(user.getUsername());
+                player.setNickName(user.getName());
+
+                // 设置为在线状态，但保留其他状态（房间、游戏等）
                 player.setOnline();
-                log.info("更新Player对象状态: userId={}, username={}", userId, user.getUsername());
+                player.updateLastActiveTime();
             }
 
             return player;

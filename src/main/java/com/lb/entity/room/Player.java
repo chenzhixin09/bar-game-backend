@@ -1,6 +1,7 @@
 package com.lb.entity.room;
 
 import com.baomidou.mybatisplus.annotation.*;
+import com.lb.util.SpringContextHolder;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -35,12 +36,6 @@ public class Player {
     private String username;
 
     private String NickName;
-
-    /**
-     * 房间ID - 可选，当玩家在房间或游戏中时设置
-     */
-    @TableField("room_id")
-    private Long roomId;
 
     /**
      * 游戏会话ID - 可选，当玩家在游戏中时设置
@@ -343,7 +338,17 @@ public class Player {
      * 检查玩家是否在房间中
      */
     public boolean isInRoom() {
-        return locationType == LocationType.ROOM && roomId != null;
+        if (locationType != LocationType.ROOM) {
+            return false;
+        }
+
+        // 通过RoomManager查询玩家是否在房间中
+        try {
+            return SpringContextHolder.getRoomManager().isPlayerInRoom(userId);
+        } catch (Exception e) {
+            // 如果SpringContextHolder未初始化，返回false
+            return false;
+        }
     }
 
     /**
@@ -407,7 +412,6 @@ public class Player {
         this.locationType = LocationType.LOBBY;
         this.playerStatus = PlayerStatus.ONLINE;
         this.connectionStatus = ConnectionStatus.CONNECTED;
-        this.roomId = null;
         this.sessionId = null;
         this.isReady = false;
         this.isOwner = false;
@@ -421,7 +425,6 @@ public class Player {
     public void joinRoom(Long roomId) {
         this.locationType = LocationType.ROOM;
         this.playerStatus = PlayerStatus.IN_ROOM;
-        this.roomId = roomId;
         this.isReady = false;
         this.joinTime = LocalDateTime.now();
         this.updateLastActiveTime();
@@ -433,7 +436,6 @@ public class Player {
     public void leaveRoom() {
         this.locationType = LocationType.LOBBY;
         this.playerStatus = PlayerStatus.ONLINE;
-        this.roomId = null;
         this.sessionId = null;
         this.isReady = false;
         this.isOwner = false;
@@ -601,5 +603,20 @@ public class Player {
             return "未知";
         }
         return playerStatus.getDescription();
+    }
+
+    /**
+     * 获取玩家所在的房间ID
+     * 通过RoomManager查询，确保数据一致性
+     *
+     * @return 房间ID，如果玩家不在房间中则返回null
+     */
+    public Long getRoomId() {
+        try {
+            return SpringContextHolder.getRoomManager().getPlayerRoomId(userId);
+        } catch (Exception e) {
+            // 如果SpringContextHolder未初始化，返回null
+            return null;
+        }
     }
 }

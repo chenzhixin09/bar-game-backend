@@ -2,6 +2,7 @@ package com.lb.manager;
 
 import com.lb.entity.room.Player;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import org.springframework.web.socket.WebSocketSession;
@@ -15,20 +16,22 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * WebSocket连接管理器
- * 职责：管理WebSocket连接和玩家对象的映射关系，提供连接的增删改查功能
- * 注意：房间管理功能已移至RoomManager，此类只负责底层连接管理
+ * 职责：管理WebSocket连接，负责底层的连接生命周期管理
+ * 注意：用户状态管理已移至UserStateManager，此类只负责连接管理
  *
  * @author LiarBar
- * @version 1.0
+ * @version 2.0
  */
 @Slf4j
 @Component
 public class ConnectionManager {
 
-    // 核心数据结构：连接存储
-    private final Map<String, WebSocketSession> connections = new ConcurrentHashMap<>();//连接id->websocket对象
-    private final Map<String, Player> connectedPlayers = new ConcurrentHashMap<>();//连接id->玩家对象
-    private final Map<Long, String> playerIdToConnectionId = new ConcurrentHashMap<>();//玩家id->连接id
+    // 纯连接管理：只管理物理连接
+    private final Map<String, WebSocketSession> connections = new ConcurrentHashMap<>(); // connectionId -> WebSocketSession
+
+    // 用户状态管理器
+    @Autowired
+    private UserStateManager userStateManager;
 
     // 心跳检测
     private final ScheduledExecutorService heartbeatExecutor = Executors.newScheduledThreadPool(1);
@@ -48,53 +51,55 @@ public class ConnectionManager {
 
     /**
      * 添加新连接
+     * 处理连接建立，将用户状态与连接关联
      *
      * @param connectionId 连接ID（通常使用Session.getId()）
      * @param session WebSocket会话
      * @param player 玩家对象
+     * @return 是否为新连接，false表示重复连接
      */
-    public void addConnection(String connectionId, WebSocketSession session, Player player) {
-        // 如果玩家已有连接，先移除旧连接
-        if (playerIdToConnectionId.containsKey(player.getUserId())) {
-            String oldConnectionId = playerIdToConnectionId.get(player.getUserId());
-            removeConnection(oldConnectionId);
+    public boolean addConnection(String connectionId, WebSocketSession session, Player player) {
+        // 1. 检查用户是否已有连接（重复连接）
+        if (userStateManager.isUserOnline(player.getUserId())) {
+            String oldConnectionId = userStateManager.getConnectionIdByUserId(player.getUserId());
             log.info("玩家[{}]重复连接，移除旧连接: {}", player.getUserId(), oldConnectionId);
+
+            // 移除旧连接（但保留用户状态）
+            removeConnection(oldConnectionId); //TODO此处进行了重复连接判断因此可以做重连挤下线功能
         }
 
-        // 添加新连接
+        // 2. 添加物理连接
         connections.put(connectionId, session);
-        connectedPlayers.put(connectionId, player);
-        playerIdToConnectionId.put(player.getUserId(), connectionId);
 
-        // 更新玩家状态
-        player.setOnline();
-        player.updateLastActiveTime();
+        // 3. 更新用户状态管理器
+        userStateManager.addOrUpdateUserState(player.getUserId(), player);
+        userStateManager.userOnline(player.getUserId(), connectionId);
 
-        log.info("新连接建立: connectionId={}, userId={}, 用户状态={}",
+        log.info("新连接建立: connectionId={}, userId={}, 状态={}",
                 connectionId, player.getUserId(), player.getStatusDescription());
+
+        return true;
     }
 
     /**
      * 移除连接
+     * 处理连接断开，但保留用户状态
      *
      * @param connectionId 连接ID
-     * @return 被移除的玩家对象，如果连接不存在则返回null
+     * @return 断开连接的用户ID，如果连接不存在则返回null
      */
-    public Player removeConnection(String connectionId) {
-        Player player = connectedPlayers.remove(connectionId);
-        if (player != null) {
-            connections.remove(connectionId);
-            playerIdToConnectionId.remove(player.getUserId());
+    public Long removeConnection(String connectionId) {
+        // 1. 移除物理连接
+        connections.remove(connectionId);
 
-            // 设置玩家为离线状态
-            player.setOffline();
+        // 2. 通过用户状态管理器处理用户下线（保留状态）
+        Long userId = userStateManager.userOffline(connectionId);
 
-            log.info("连接移除: connectionId={}, userId={}", connectionId, player.getUserId());
-        } else {
-            connections.remove(connectionId); // 确保清理
+        if (userId != null) {
+            log.info("连接移除: connectionId={}, userId={}", connectionId, userId);
         }
 
-        return player;
+        return userId;
     }
 
     /**
@@ -111,10 +116,10 @@ public class ConnectionManager {
      * 根据用户ID获取连接
      *
      * @param userId 用户ID
-     * @return WebSocket会话，如果不存在则返回null
+     * @return WebSocket会话，如果用户不在线则返回null
      */
     public WebSocketSession getConnectionByUserId(Long userId) {
-        String connectionId = playerIdToConnectionId.get(userId);
+        String connectionId = userStateManager.getConnectionIdByUserId(userId);
         return connectionId != null ? connections.get(connectionId) : null;
     }
 
@@ -122,31 +127,32 @@ public class ConnectionManager {
      * 根据用户ID获取连接ID
      *
      * @param userId 用户ID
-     * @return 连接ID，如果不存在则返回null
+     * @return 连接ID，如果用户不在线则返回null
      */
     public String getConnectionIdByUserId(Long userId) {
-        return playerIdToConnectionId.get(userId);
+        return userStateManager.getConnectionIdByUserId(userId);
     }
 
     /**
      * 获取玩家对象
-     *
-     * @param connectionId 连接ID
-     * @return 玩家对象，如果不存在则返回null
-     */
-    public Player getPlayer(String connectionId) {
-        return connectedPlayers.get(connectionId);
-    }
-
-    /**
-     * 根据用户ID获取玩家对象
+     * 通过用户状态管理器获取，无论用户是否在线
      *
      * @param userId 用户ID
      * @return 玩家对象，如果不存在则返回null
      */
     public Player getPlayerByUserId(Long userId) {
-        String connectionId = playerIdToConnectionId.get(userId);
-        return connectionId != null ? connectedPlayers.get(connectionId) : null;
+        return userStateManager.getUserState(userId);
+    }
+
+    /**
+     * 根据连接ID获取玩家对象
+     *
+     * @param connectionId 连接ID
+     * @return 玩家对象，如果连接不存在则返回null
+     */
+    public Player getPlayerByConnectionId(String connectionId) {
+        Long userId = userStateManager.getUserIdByConnectionId(connectionId);
+        return userId != null ? userStateManager.getUserState(userId) : null;
     }
 
     // ==================== 消息发送方法 ====================
@@ -180,7 +186,7 @@ public class ConnectionManager {
      * @return 是否发送成功
      */
     public boolean sendMessageToUser(Long userId, String message) {
-        String connectionId = playerIdToConnectionId.get(userId);
+        String connectionId = userStateManager.getConnectionIdByUserId(userId);
         return connectionId != null && sendMessage(connectionId, message);
     }
 
@@ -221,66 +227,34 @@ public class ConnectionManager {
 
     /**
      * 获取在线玩家数量
+     * 委托给用户状态管理器
      *
      * @return 在线玩家数量
      */
     public int getOnlinePlayerCount() {
-        return (int) connectedPlayers.values().stream()
-                .filter(Player::isOnline)
-                .count();
+        return userStateManager.getOnlineUserCount();
     }
 
     /**
      * 检查用户是否在线
+     * 委托给用户状态管理器
      *
      * @param userId 用户ID
      * @return 是否在线
      */
     public boolean isUserOnline(Long userId) {
-        String connectionId = playerIdToConnectionId.get(userId);
-        if (connectionId != null) {
-            WebSocketSession session = connections.get(connectionId);
-            return session != null && session.isOpen();
-        }
-        return false;
+        return userStateManager.isUserOnline(userId);
     }
 
     /**
      * 获取所有在线玩家
+     * 委托给用户状态管理器
      *
      * @return 在线玩家列表
      */
     public List<Player> getAllOnlinePlayers() {
-        return connectedPlayers.values().stream()
-                .filter(Player::isOnline)
-                .toList();
+        return userStateManager.getAllOnlineUsers();
     }
-
-    /**
-     * 获取连接统计信息
-     *
-     * @return 连接统计信息
-     */
-    public Map<String, Object> getConnectionStats() {
-        Map<String, Object> stats = new HashMap<>();
-        stats.put("totalConnections", connections.size());
-        stats.put("onlinePlayers", getOnlinePlayerCount());
-
-        // 按状态统计玩家
-        Map<String, Long> playerStats = new HashMap<>();
-        connectedPlayers.values().stream()
-                .filter(Player::isOnline)
-                .forEach(player -> {
-                    String status = player.getStatusDescription();
-                    playerStats.put(status, playerStats.getOrDefault(status, 0L) + 1);
-                });
-
-        stats.put("playerStats", playerStats);
-        stats.put("timestamp", LocalDateTime.now());
-
-        return stats;
-    }
-
     // ==================== 心跳检测方法 ====================
 
     /**
@@ -297,40 +271,34 @@ public class ConnectionManager {
 
     /**
      * 检查所有连接的心跳状态
+     * 委托给用户状态管理器处理超时检查
      */
     private void checkHeartbeat() {
-        LocalDateTime now = LocalDateTime.now();
-        List<String> timeoutConnections = new ArrayList<>();
+        // 通过用户状态管理器查找超时用户
+        List<Long> timeoutUsers = userStateManager.findTimeoutUsers(5); // 5分钟超时
 
-        for (Map.Entry<String, Player> entry : connectedPlayers.entrySet()) {
-            String connectionId = entry.getKey();
-            Player player = entry.getValue();
-
-            // 检查连接是否超时
-            if (player.isTimeout()) {
-                timeoutConnections.add(connectionId);
-                log.warn("连接超时: connectionId={}, userId={}, 最后活跃时间={}",
-                        connectionId, player.getUserId(), player.getLastActiveTime());
+        // 移除超时用户的连接
+        for (Long userId : timeoutUsers) {
+            String connectionId = userStateManager.getConnectionIdByUserId(userId);
+            if (connectionId != null) {
+                log.warn("连接超时: userId={}, connectionId={}", userId, connectionId);
+                removeConnection(connectionId);
             }
         }
 
-        // 移除超时连接
-        for (String connectionId : timeoutConnections) {
-            removeConnection(connectionId);
-        }
-
-        if (!timeoutConnections.isEmpty()) {
-            log.info("心跳检测完成，清理了{}个超时连接", timeoutConnections.size());
+        if (!timeoutUsers.isEmpty()) {
+            log.info("心跳检测完成，清理了{}个超时连接", timeoutUsers.size());
         }
     }
 
     /**
      * 更新玩家心跳时间
+     * 委托给用户状态管理器处理
      *
      * @param userId 用户ID
      */
     public void updatePlayerHeartbeat(Long userId) {
-        Player player = getPlayerByUserId(userId);
+        Player player = userStateManager.getUserState(userId);
         if (player != null) {
             player.updateLastActiveTime();
         }
@@ -355,8 +323,9 @@ public class ConnectionManager {
         });
 
         connections.clear();
-        connectedPlayers.clear();
-        playerIdToConnectionId.clear();
+
+        // 清理用户状态管理器
+        userStateManager.cleanup();
 
         // 关闭心跳检测线程池
         heartbeatExecutor.shutdown();
@@ -374,19 +343,17 @@ public class ConnectionManager {
         Map<String, Object> info = new HashMap<>();
 
         WebSocketSession session = connections.get(connectionId);
-        Player player = connectedPlayers.get(connectionId);
+        Long userId = userStateManager.getUserIdByConnectionId(connectionId);
 
         if (session != null) {
             info.put("sessionId", session.getId());
             info.put("isOpen", session.isOpen());
         }
 
-        if (player != null) {
-            info.put("userId", player.getUserId());
-            info.put("status", player.getStatusDescription());
-            info.put("location", player.getLocationDescription());
-            info.put("isOnline", player.isOnline());
-            info.put("lastActiveTime", player.getLastActiveTime());
+        if (userId != null) {
+            // 通过用户状态管理器获取详细信息
+            Map<String, Object> userInfo = userStateManager.getUserInfo(userId);
+            info.putAll(userInfo);
         }
 
         return info;
