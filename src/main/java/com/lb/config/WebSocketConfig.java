@@ -5,6 +5,7 @@ import com.lb.entity.UserEntity;
 import com.lb.mapper.UserMapper;
 import com.lb.websocket.GlobalSocketEndpoint;
 import jakarta.servlet.http.HttpSession;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.server.ServerHttpRequest;
@@ -26,6 +27,7 @@ import java.util.Map;
  * WebSocket配置类
  * 配置Spring WebSocket支持和握手拦截器来从query参数获取token并验证用户身份
  */
+@Slf4j
 @Configuration
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
@@ -80,21 +82,37 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 }
 
                 if (token == null || token.trim().isEmpty()) {
-                    System.out.println("WebSocket握手失败：token参数为空");
+                    log.warn("WebSocket握手失败：token参数为空");
                     return false;
                 }
 
                 // 验证token并获取用户名
-                String username = jwtHelper.getUsernameFromToken(token);
+                String username;
+                try {
+                    username = jwtHelper.getUsernameFromToken(token);
+                } catch (io.jsonwebtoken.ExpiredJwtException e) {
+                    log.warn("WebSocket握手失败：Token已过期，用户需要重新登录");
+                    return false;
+                } catch (io.jsonwebtoken.MalformedJwtException e) {
+                    log.warn("WebSocket握手失败：Token格式错误");
+                    return false;
+                } catch (io.jsonwebtoken.SignatureException e) {
+                    log.warn("WebSocket握手失败：Token签名验证失败");
+                    return false;
+                } catch (Exception e) {
+                    log.warn("WebSocket握手失败：Token验证异常，{}", e.getMessage());
+                    return false;
+                }
+
                 if (username == null || username.trim().isEmpty()) {
-                    System.out.println("WebSocket握手失败：无法从token中解析用户名");
+                    log.warn("WebSocket握手失败：无法从token中解析用户名");
                     return false;
                 }
 
                 // 根据用户名查询用户信息
                 UserEntity user = userMapper.findByEmail(username);
                 if (user == null) {
-                    System.out.println("WebSocket握手失败：用户不存在，用户名: " + username);
+                    log.warn("WebSocket握手失败：用户不存在，用户名: {}", username);
                     return false;
                 }
 
@@ -103,12 +121,12 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 attributes.put("username", username);
                 attributes.put("token", token);
 
-                System.out.println("WebSocket握手成功，用户ID: " + user.getId() + ", 用户名: " + username);
+                log.info("WebSocket握手成功，用户ID: {}, 用户名: {}", user.getId(), username);
                 return true;
 
             } catch (Exception e) {
-                System.out.println("WebSocket握手异常: " + e.getMessage());
-                e.printStackTrace();
+                log.warn("WebSocket握手异常，原因: {}", e.getMessage());
+                // 不再打印完整的异常堆栈，避免日志污染
                 return false;
             }
         }

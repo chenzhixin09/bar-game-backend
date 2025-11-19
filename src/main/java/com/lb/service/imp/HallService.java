@@ -1,6 +1,6 @@
 package com.lb.service.imp;
 
-import com.lb.entity.room.Player;
+import com.lb.entity.Player;
 import com.lb.message.VO.hall.OnlineListResponse;
 import com.lb.message.WebSocketMsg;
 import com.lb.message.enums.CmdType;

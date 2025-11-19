@@ -3,13 +3,14 @@ package com.lb.websocket;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lb.dispatcher.Dispatcher;
 import com.lb.entity.UserEntity;
-import com.lb.entity.room.Player;
+import com.lb.entity.Player;
 import com.lb.manager.ConnectionManager;
 import com.lb.mapper.UserMapper;
 import com.lb.message.VO.hall.OnlineListResponse;
 import com.lb.message.WebSocketMsg;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
+import com.lb.service.imp.RoomService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +42,7 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
     // 静态变量，用于在WebSocket端点中访问Spring管理的Bean
     private static UserMapper userMapper;
     private static ConnectionManager connectionManager;
+    private static RoomService roomService;
     private static ObjectMapper objectMapper = new ObjectMapper();
 
     @Resource
@@ -52,6 +54,11 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
     @Autowired
     public void setUserMapper(UserMapper userMapper) {
         GlobalSocketEndpoint.userMapper = userMapper;
+    }
+
+    @Autowired
+    public void setRoomService(RoomService roomService) {
+        GlobalSocketEndpoint.roomService = roomService;
     }
 
     /**
@@ -131,15 +138,11 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
             String connectionId = session.getId();
 
             // 移除连接，但用户状态保留在UserStateManager中
+            roomService.leaveRoom(WebSocketMsg.response("null",ModuleType.ROOM,CmdType.ROOM_LEAVE,null),session);
             Long disconnectedUserId = connectionManager.removeConnection(connectionId);
 
             if (disconnectedUserId != null) {
                 log.info("玩家断线: userId={}, 状态保留", disconnectedUserId);
-
-                // TODO: 这里可以添加具体的业务处理逻辑
-                // 例如：如果用户在游戏中，可以暂停游戏
-                // 例如：如果用户是房主，可以临时转让房主身份
-                // 例如：发送断线通知给其他玩家
             }
 
             // 广播更新后的在线用户列表

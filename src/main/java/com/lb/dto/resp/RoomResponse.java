@@ -1,7 +1,7 @@
 package com.lb.dto.resp;
 
 
-import com.lb.entity.room.Room;
+import com.lb.message.VO.room.RoomVO;
 import lombok.Data;
 
 import java.util.List;
@@ -9,7 +9,7 @@ import java.util.List;
 @Data
 public class RoomResponse {
 
-    List<Room> rooms;
+    List<RoomVO> rooms;
 
     int size;
 

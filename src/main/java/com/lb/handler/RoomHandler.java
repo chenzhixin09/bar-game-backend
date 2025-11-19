@@ -1,6 +1,8 @@
 package com.lb.handler;
 
+import com.lb.message.VO.room.RoomVO;
 import com.lb.message.WebSocketMsg;
+import com.lb.message.enums.ModuleType;
 import com.lb.service.imp.RoomService;
 import jakarta.websocket.Session;
 import lombok.extern.slf4j.Slf4j;
@@ -14,13 +16,24 @@ public class RoomHandler {
     @Autowired
     private RoomService roomService;
 
-    public WebSocketMsg<?> handle(WebSocketMsg<?> msg, WebSocketSession session) {
-//        switch (msg.getCmd()) {
-//            case ENTER -> roomService.enter(msg, session);
-//            case LEAVE -> roomService.leave(msg, session);
-//            case READY -> roomService.ready(msg, session);
-//            default -> log.warn("Unknown ROOM cmd: {}", msg.getCmd());
-//        }
-        return msg;
+    public WebSocketMsg<RoomVO> handle(WebSocketMsg<?> msg, WebSocketSession session) {
+        switch (msg.getCmd()) {
+            case ROOM_JOIN -> {
+                return roomService.joinRoom(msg, session);
+            }
+            case ROOM_LEAVE -> {
+                return roomService.leaveRoom(msg,session);
+            }
+            default -> {
+                log.warn("大厅模块不支持的指令：cmd={}, requestId={}", msg.getCmd(), msg.getRequestId());
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.HALL,
+                        msg.getCmd(),
+                        400,
+                        "不支持的指令：" + msg.getCmd()
+                );
+            }
+        }
     }
 }

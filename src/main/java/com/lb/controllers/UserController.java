@@ -1,6 +1,9 @@
 package com.lb.controllers;
 
 import com.lb.dto.resp.UserResponseDto;
+import com.lb.entity.Player;
+import com.lb.entity.UserEntity;
+import com.lb.manager.UserStateManager;
 import com.lb.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -16,14 +19,17 @@ import java.util.List;
 public class UserController {
     @Autowired
     private UserService userService;
+    @Autowired
+    private UserStateManager userStateManager;
     @GetMapping
     public ResponseEntity<List<UserResponseDto>> getAllUser(){
         return new ResponseEntity<>( userService.getAllUser(), HttpStatus.OK);
     }
 
     @GetMapping("/info")
-    public ResponseEntity<UserDetails> resUser(@AuthenticationPrincipal UserDetails user){
-        return ResponseEntity.ok(user);
+    public ResponseEntity<Player> resUser(@AuthenticationPrincipal UserDetails user){
+        Player userState = userStateManager.getUserState(((UserEntity) user).getId());
+        return ResponseEntity.ok(userState);
     }
 
 }

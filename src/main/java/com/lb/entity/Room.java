@@ -1,4 +1,4 @@
-package com.lb.entity.room;
+package com.lb.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
 import com.lb.message.VO.room.RoomVO;

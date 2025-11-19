@@ -1,7 +1,7 @@
 package com.lb.manager;
 
-import com.lb.entity.room.Player;
-import com.lb.entity.room.Room;
+import com.lb.entity.Player;
+import com.lb.entity.Room;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -231,13 +231,7 @@ public class RoomManager {
                 return null;
             }
 
-            // 从房间中移除玩家
-            Player removedPlayer = room.removePlayer(playerId);
-
-            // 更新玩家状态
-            if (removedPlayer != null) {
-                removedPlayer.leaveRoom();
-            }
+            room.removePlayer(playerId);
 
             // 清理玩家位置信息
             playerRoomMap.remove(playerId);

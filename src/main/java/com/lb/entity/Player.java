@@ -1,4 +1,4 @@
-package com.lb.entity.room;
+package com.lb.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
 import com.lb.util.SpringContextHolder;
@@ -16,12 +16,6 @@ import java.time.LocalDateTime;
 @EqualsAndHashCode(callSuper = false)
 @TableName("player")
 public class Player {
-
-    /**
-     * 玩家ID - 主键
-     */
-    @TableId(value = "id", type = IdType.AUTO)
-    private Long id;
 
     /**
      * 关联的用户ID - 外键
