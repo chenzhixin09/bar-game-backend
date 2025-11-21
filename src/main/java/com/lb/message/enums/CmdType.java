@@ -21,6 +21,13 @@ public enum CmdType {
     ROOM_MEMBERS_PUSH("房间成员变动推送"),
     ROOM_STATE_PUSH("房间状态变动推送"),
 
+    // --------------- 语音聊天 ---------------
+    VOICE_READY("用户开启语音"),  // 用户开启语音
+    VOICE_DISABLE("用户关闭语音"),   // 用户关闭语音
+    VOICE_OFFER("发送SDP Offer"),     // 发送SDP Offer
+    VOICE_ANSWER("发送SDP Answer"),    // 发送SDP Answer
+    VOICE_CANDIDATE("发送ICE候选"),  // 发送ICE候选
+
     // --------------- 游戏模块 ---------------
     // 请求型（前端→后端：动作命名，无后缀）
     GAME_START("游戏开始"),

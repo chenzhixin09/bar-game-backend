@@ -3,78 +3,100 @@ package com.lb.entity.game;
 import lombok.Data;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Data
 public class Game {
-
-    private String gameId;
+    private Long gameId;
     private List<GamePlayer> players = new ArrayList<>();
+    private Map<Long, GamePlayer> playerMap = new HashMap<>(); // playerId到GamePlayer的映射
     private GameStatus status = GameStatus.WAITING;
-    private Deck deck;
-    private Round round;
-    private CardType targetCardType;
+    private Round currentRound;
 
-    public Game(String gameId) {
+    public Game(Long gameId) {
         this.gameId = gameId;
     }
 
-    /** 添加玩家 */
-    public void addPlayer(long playerId) {
-        players.add(new GamePlayer(playerId));
+    public void addPlayer(GamePlayer player) {
+        players.add(player);
+        playerMap.put(player.getPlayerId(), player);
     }
 
-    /** 开始游戏 */
-    public void start(CardType targetCardType) {
-        this.status = GameStatus.PLAYING;
-        this.deck = new Deck();
-        this.targetCardType = targetCardType;
-
-        for (GamePlayer p : players) {
-            p.setHandCards(deck.dealCards(5));
-        }
-
-        // 开局第一个人行动
-        round = new Round(players.get(0));
+    public void startGame() {
+        status = GameStatus.PLAYING;
+        // 创建第一轮（在Round构造函数中处理洗牌发牌和选择目标牌）
+        startNewRound();
     }
 
-    /** 出牌 */
-    public void playCards(long playerId, List<Card> cards, CardType declareType) {
+    public void playCards(long playerId, List<Card> cards) {
         GamePlayer player = findPlayer(playerId);
-        round = new Round(player);
-        round.playCards(cards, declareType);
-        player.removeCards(cards);
+        currentRound.playCards(player, cards);
+        // 出牌本身不会结束轮次，只有质疑才会结束轮次
+        // 所以直接切换到下一个玩家
+        currentRound.nextPlayer();
     }
 
-    /** 下家质疑 */
     public void challenge(long challengerId) {
         GamePlayer challenger = findPlayer(challengerId);
-        round.challenge(challenger);
-
-        boolean real = round.isDeclaredTrue();
-        GamePlayer current = round.getCurrentPlayer();
-
-        GamePlayer loser = real ? challenger : current;
-
-        boolean hit = loser.shoot();
-        if (hit) {
-            loser.kill();
+        currentRound.challenge(challenger);
+        if (currentRound.isRoundFinished()) {
+            checkWin();
+            if (status != GameStatus.FINISHED) {
+                startNewRound();
+            }
         }
-
-        checkWin();
     }
 
-    /** 判断是否只剩 1 人活着 */
+    private void startNewRound() {
+        // 创建新轮次（Round内部会处理洗牌发牌和选择目标牌）
+        currentRound = new Round(players.stream().filter(GamePlayer::isAlive).collect(Collectors.toList()));
+    }
+
     private void checkWin() {
         long aliveCount = players.stream().filter(GamePlayer::isAlive).count();
-        if (aliveCount == 1) {
+        if (aliveCount <= 1) {
             status = GameStatus.FINISHED;
         }
     }
 
-    private GamePlayer findPlayer(long id) {
-        return players.stream()
-                .filter(p -> p.getPlayerId() == id)
-                .findFirst()
-                .orElseThrow();
+    private GamePlayer findPlayer(long playerId) {
+        GamePlayer player = playerMap.get(playerId);
+        if (player == null) {
+            throw new IllegalArgumentException("玩家不存在，playerId: " + playerId);
+        }
+        return player;
+    }
+
+    /**
+     * 根据playerId获取GamePlayer，公开方法供外部调用
+     */
+    public GamePlayer getPlayerByPlayerId(long playerId) {
+        return playerMap.get(playerId);
+    }
+
+    /**
+     * 检查玩家是否在游戏中
+     */
+    public boolean hasPlayer(long playerId) {
+        return playerMap.containsKey(playerId);
+    }
+
+    /**
+     * 移除玩家（玩家离线等场景）
+     */
+    public GamePlayer removePlayer(long playerId) {
+        GamePlayer player = playerMap.remove(playerId);
+        if (player != null) {
+            players.remove(player);
+        }
+        return player;
+    }
+
+    /**
+     * 获取当前轮次的目标牌类型
+     * @return 当前轮次的目标牌，如果没有进行中的轮次返回null
+     */
+    public CardType getCurrentTargetCardType() {
+        return currentRound != null ? currentRound.getTargetCardType() : null;
     }
 }

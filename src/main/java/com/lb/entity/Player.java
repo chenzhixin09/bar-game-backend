@@ -366,12 +366,6 @@ public class Player {
         return Boolean.TRUE.equals(isOwner);
     }
 
-    /**
-     * 检查玩家是否存活
-     */
-    public boolean isAlive() {
-        return Boolean.TRUE.equals(isAlive);
-    }
 
     /**
      * 检查玩家是否有座位
@@ -460,38 +454,6 @@ public class Player {
     }
 
     /**
-     * 开始游戏
-     */
-    public void startGame(Long sessionId, int seatNumber) {
-        this.locationType = LocationType.GAME;
-        this.playerStatus = PlayerStatus.PLAYING;
-        this.sessionId = sessionId;
-        this.seatNumber = seatNumber;
-        this.playerRole = PlayerRole.randomRole();
-        this.isAlive = true;
-        this.lastActionTime = LocalDateTime.now();
-        this.updateLastActiveTime();
-    }
-
-    /**
-     * 结束游戏
-     */
-    public void endGame(boolean isWinner) {
-        this.locationType = LocationType.ROOM;
-        this.playerStatus = PlayerStatus.IN_ROOM;
-        this.sessionId = null;
-
-        if (isWinner) {
-            this.winCount = (this.winCount == null ? 0 : this.winCount) + 1;
-            this.score = (this.score == null ? 0 : this.score) + 100;
-        } else {
-            this.loseCount = (this.loseCount == null ? 0 : this.loseCount) + 1;
-        }
-
-        this.updateLastActiveTime();
-    }
-
-    /**
      * 设置为离线状态
      */
     public void setOffline() {
@@ -508,22 +470,6 @@ public class Player {
             this.playerStatus = PlayerStatus.ONLINE;
             this.locationType = LocationType.LOBBY;
         }
-        this.updateLastActiveTime();
-    }
-
-    /**
-     * 淘汰玩家
-     */
-    public void eliminate() {
-        this.isAlive = false;
-        this.loseCount = (this.loseCount == null ? 0 : this.loseCount) + 1;
-    }
-
-    /**
-     * 记录玩家行动
-     */
-    public void recordAction() {
-        this.lastActionTime = LocalDateTime.now();
         this.updateLastActiveTime();
     }
 
