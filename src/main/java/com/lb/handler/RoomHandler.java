@@ -2,6 +2,7 @@ package com.lb.handler;
 
 import com.lb.message.VO.room.RoomVO;
 import com.lb.message.WebSocketMsg;
+import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
 import com.lb.service.imp.RoomService;
 import jakarta.websocket.Session;
@@ -25,10 +26,10 @@ public class RoomHandler {
                 return roomService.leaveRoom(msg,session);
             }
             default -> {
-                log.warn("大厅模块不支持的指令：cmd={}, requestId={}", msg.getCmd(), msg.getRequestId());
+                log.warn("房间模块不支持的指令：cmd={}, requestId={}", msg.getCmd(), msg.getRequestId());
                 return WebSocketMsg.error(
                         msg.getRequestId(),
-                        ModuleType.HALL,
+                        ModuleType.ROOM,
                         msg.getCmd(),
                         400,
                         "不支持的指令：" + msg.getCmd()

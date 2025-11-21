@@ -21,21 +21,24 @@ public enum CmdType {
     ROOM_MEMBERS_PUSH("房间成员变动推送"),
     ROOM_STATE_PUSH("房间状态变动推送"),
 
-    // --------------- 语音聊天 ---------------
-    VOICE_READY("用户开启语音"),  // 用户开启语音
-    VOICE_DISABLE("用户关闭语音"),   // 用户关闭语音
-    VOICE_OFFER("发送SDP Offer"),     // 发送SDP Offer
-    VOICE_ANSWER("发送SDP Answer"),    // 发送SDP Answer
-    VOICE_CANDIDATE("发送ICE候选"),  // 发送ICE候选
+    // --------------- 语音模块 ---------------
+
 
     // --------------- 游戏模块 ---------------
     // 请求型（前端→后端：动作命名，无后缀）
-    GAME_START("游戏开始"),
-    GAME_ACTION("玩家操作"),
-    // 推送型（后端→前端：保留 PUSH 后缀）
-    GAME_START_PUSH("游戏开始广播"),
-    GAME_STATE_SYNC_PUSH("游戏状态同步"),
-    GAME_OVER_PUSH("游戏结束广播");
+    START_GAME("请求开始游戏"),
+    PLAY_CARDS("玩家出牌"),
+    CHALLENGE("玩家质疑"),
+
+    // 推送型（后端→前端：事件命名，添加事件描述）
+    GAME_STARTED("游戏开始通知"),
+    DEAL_CARDS("发牌完成通知"),
+    ROUND_START("新轮次开始通知"),
+    PLAYER_PLAYED("玩家出牌广播"),
+    NEXT_PLAYER("下一位玩家通知"),
+    CHALLENGE_RESULT("质疑结果通知"),
+    NEW_ROUND("新一轮开始通知"),
+    GAME_FINISHED("游戏结束通知");
 
     private final String desc;
 

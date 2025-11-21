@@ -12,6 +12,8 @@ public class Game {
     private Map<Long, GamePlayer> playerMap = new HashMap<>(); // playerId到GamePlayer的映射
     private GameStatus status = GameStatus.WAITING;
     private Round currentRound;
+    private GamePlayer lastRoundLoser; // 上一轮的输家
+    private int roundNumber = 1; // 轮次编号，从1开始
 
     public Game(Long gameId) {
         this.gameId = gameId;
@@ -28,7 +30,7 @@ public class Game {
         startNewRound();
     }
 
-    public void playCards(long playerId, List<Card> cards) {
+    public synchronized void playCards(long playerId, List<Card> cards) {
         GamePlayer player = findPlayer(playerId);
         currentRound.playCards(player, cards);
         // 出牌本身不会结束轮次，只有质疑才会结束轮次
@@ -36,12 +38,15 @@ public class Game {
         currentRound.nextPlayer();
     }
 
-    public void challenge(long challengerId) {
+    public synchronized void challenge(long challengerId) {
         GamePlayer challenger = findPlayer(challengerId);
         currentRound.challenge(challenger);
         if (currentRound.isRoundFinished()) {
+            // 记录本轮输家
+            lastRoundLoser = currentRound.getCurrentLoser();
             checkWin();
             if (status != GameStatus.FINISHED) {
+                roundNumber++; // 轮次递增
                 startNewRound();
             }
         }
@@ -49,7 +54,7 @@ public class Game {
 
     private void startNewRound() {
         // 创建新轮次（Round内部会处理洗牌发牌和选择目标牌）
-        currentRound = new Round(players.stream().filter(GamePlayer::isAlive).collect(Collectors.toList()));
+        currentRound = new Round(players.stream().filter(GamePlayer::isAlive).collect(Collectors.toList()), lastRoundLoser, roundNumber);
     }
 
     private void checkWin() {

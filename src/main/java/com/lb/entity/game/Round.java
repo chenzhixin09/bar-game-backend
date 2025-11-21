@@ -7,29 +7,53 @@ import java.util.List;
 import java.util.Random;
 import java.util.stream.Collectors;
 
+// 出牌记录类
+@Data
+class PlayRecord {
+    private GamePlayer player;      // 出牌的玩家
+    private List<Card> cards;       // 实际出的牌
+
+    public PlayRecord(GamePlayer player, List<Card> cards) {
+        this.player = player;
+        this.cards = new ArrayList<>(cards);
+    }
+}
+
 @Data
 public class Round {
     private List<GamePlayer> players; // 当前轮的玩家
-    private int currentIndex = 0;      // 当前玩家轮到谁
+    private int currentIndex;   // 当前玩家轮到谁
     private CardType targetCardType;   // 本轮目标牌
-    private List<Card> playedCards = new ArrayList<>();
+    private PlayRecord lastPlayRecord; // 上一轮出牌记录
     private GamePlayer challenger;     // 质疑者
+    private GamePlayer currentLoser;   //当前轮次的输者
+    private boolean clockwise;   // 本轮方向：true=顺时针，false=逆时针
+    private int roundNumber; // 轮次编号，用于决定方向
 
-    public Round(List<GamePlayer> players) {
-        this.players = players.stream().filter(GamePlayer::isAlive).collect(Collectors.toList());
+    public Round(List<GamePlayer> players, GamePlayer lastRoundLoser, int roundNumber) {
+        this.players = players;
+        this.roundNumber = roundNumber;
         // Round自己选择目标牌
-        this.targetCardType = CardType.values()[new Random().nextInt(3)]; // Q/K/A
+        this.targetCardType = CardType.values()[new Random().nextInt(3)]; // Q/K/A;
+
+        // 奇数轮顺时针，偶数轮逆时针
+        this.clockwise = (roundNumber % 2 == 1);
+
+        // 选择起手玩家：上一轮输家存活则由他开始，否则随机
+        if (lastRoundLoser != null && players.contains(lastRoundLoser)) {
+            this.currentIndex = players.indexOf(lastRoundLoser);
+        } else {
+            this.currentIndex = new Random().nextInt(players.size());
+        }
 
         // 为本轮创建新的牌堆并发牌
         Deck roundDeck = new Deck();
         for (GamePlayer player : this.players) {
-            if (player.isAlive()) {
-                // 清空旧牌并发新牌
-                player.getHandCards().clear();
-                player.getHandCards().addAll(roundDeck.dealCards(5));
-                // 重置左轮手枪
-                player.reloadRevolver();
-            }
+            // 清空旧牌并发新牌
+            player.getHandCards().clear();
+            player.getHandCards().addAll(roundDeck.dealCards(5));
+            // 重置左轮手枪
+            player.reloadRevolver();
         }
     }
 
@@ -41,7 +65,20 @@ public class Round {
         if (player != getCurrentPlayer()) {
             throw new IllegalStateException("不是当前玩家回合");
         }
-        playedCards = cards;
+
+        // 检查边界情况：只有两名玩家且另一个玩家手牌为0
+        if (players.size() == 2) {
+            for (GamePlayer otherPlayer : players) {
+                if (otherPlayer != player && otherPlayer.getHandCards().isEmpty()) {
+                    throw new IllegalStateException("对手已无手牌，必须质疑而不是出牌");
+                }
+            }
+        }
+
+        // 记录出牌（覆盖上一轮记录）
+        lastPlayRecord = new PlayRecord(player, cards);
+
+        // 从玩家手牌中移除
         player.removeCards(cards);
     }
 
@@ -49,33 +86,42 @@ public class Round {
         if (challenger != getCurrentPlayer()) {
             throw new IllegalStateException("不是当前玩家回合");
         }
+
+        // 检查是否有人出牌
+        if (lastPlayRecord == null) {
+            throw new IllegalStateException("还没有人出牌，无法质疑");
+        }
+
+        // 不能质疑自己的出牌
+        if (challenger == lastPlayRecord.getPlayer()) {
+            throw new IllegalStateException("不能质疑自己的出牌");
+        }
+
         this.challenger = challenger;
-        boolean real = playedCards.stream().allMatch(c ->
+
+        // 判断上家出牌是否真实（是否为目标牌或JOKER）
+        boolean real = lastPlayRecord.getCards().stream().allMatch(c ->
                 c.getType() == targetCardType || c.getType() == CardType.JOKER
         );
 
-        GamePlayer current = getCurrentPlayer();
-        GamePlayer loser = real ? challenger : current;
+        GamePlayer lastPlayer = lastPlayRecord.getPlayer();
+        currentLoser = real ? challenger : lastPlayer;
 
-        boolean hit = loser.shoot();
+        boolean hit = currentLoser.shoot();
         if (hit) {
-            loser.setAlive(false);
+            currentLoser.setAlive(false);
         }
-
-        endRound();
     }
 
-    private void endRound() {
-        // 重置轮次状态，发牌逻辑移到下一轮的构造函数中
-        currentIndex = 0;
-        playedCards.clear();
-        challenger = null;
-    }
-
+    
     public void nextPlayer() {
-        do {
+        if (clockwise) {
+            // 顺时针：索引递增
             currentIndex = (currentIndex + 1) % players.size();
-        } while (!players.get(currentIndex).isAlive());
+        } else {
+            // 逆时针：索引递减
+            currentIndex = (currentIndex - 1 + players.size()) % players.size();
+        }
     }
 
     public boolean isRoundFinished() {

@@ -1,8 +1,9 @@
 package com.lb.handler;
 
 import com.lb.message.WebSocketMsg;
+import com.lb.message.enums.ModuleType;
+import com.lb.message.enums.CmdType;
 import com.lb.service.imp.GameService;
-import jakarta.websocket.Session;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -15,12 +16,30 @@ public class GameHandler {
     private GameService gameService;
 
     public WebSocketMsg<?> handle(WebSocketMsg<?> msg, WebSocketSession session) {
-//        switch (msg.getCmd()) {
-//            case START -> gameService.start(msg, session);
-//            case ACTION -> gameService.action(msg, session);
-//            case RESULT -> gameService.result(msg, session);
-//            default -> log.warn("Unknown GAME cmd: {}", msg.getCmd());
-//        }
-        return msg;
+        switch (msg.getCmd()) {
+            // --------------- 游戏请求型命令 ---------------
+            case START_GAME -> {
+                return gameService.startGame(msg, session);
+            }
+
+            case PLAY_CARDS -> {
+                return gameService.playCards(msg, session);
+            }
+
+            case CHALLENGE -> {
+                return gameService.challenge(msg, session);
+            }
+
+            default -> {
+                log.warn("游戏模块不支持的指令：cmd={}, requestId={}", msg.getCmd(), msg.getRequestId());
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        msg.getCmd(),
+                        400,
+                        "不支持的指令：" + msg.getCmd()
+                );
+            }
+        }
     }
 }

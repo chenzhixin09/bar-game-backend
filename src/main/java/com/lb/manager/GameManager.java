@@ -32,20 +32,20 @@ public class GameManager {
     private final Map<Long, Long> playerGameMap = new ConcurrentHashMap<>();
 
     // 房间ID到游戏ID的映射 roomId -> gameId
-    private final Map<String, Long> roomGameMap = new ConcurrentHashMap<>();
+    private final Map<Long, Long> roomGameMap = new ConcurrentHashMap<>();
 
     /**
      * 创建新游戏
      * @param roomId 房间ID
      * @return 创建的游戏实例
      */
-    public Game createGame(String roomId) {
+    public Game createGame(Long roomId) {
         // 自动生成游戏ID
         Long gameId = generateGameId();
         Game game = new Game(gameId);
 
         // 将房间内的玩家转换为GamePlayer并添加到游戏中
-        Collection<Player> roomPlayers = roomManager.getRoomPlayers(Long.parseLong(roomId));
+        Collection<Player> roomPlayers = roomManager.getRoomPlayers(roomId);
         for (Player player : roomPlayers) {
             // 只有在线玩家才能加入游戏
             if (player.isOnline()) {
@@ -78,7 +78,7 @@ public class GameManager {
     /**
      * 根据房间ID获取游戏
      */
-    public Game getGameByRoom(String roomId) {
+    public Game getGameByRoom(Long roomId) {
         Long gameId = roomGameMap.get(roomId);
         return gameId != null ? gameMap.get(gameId) : null;
     }
@@ -184,6 +184,10 @@ public class GameManager {
         return gameMap.containsKey(gameId);
     }
 
+    public boolean roomExists(Long roomId) {
+        return roomGameMap.containsKey(roomId);
+    }
+
     /**
      * 获取当前轮次的当前玩家
      */
@@ -194,33 +198,6 @@ public class GameManager {
             return currentPlayer != null ? currentPlayer.getPlayerId() : null;
         }
         return null;
-    }
-
-    /**
-     * 获取游戏统计信息
-     */
-    public Map<String, Object> getGameStats(Long gameId) {
-        Game game = gameMap.get(gameId);
-        if (game == null) {
-            return Collections.emptyMap();
-        }
-
-        Map<String, Object> stats = new HashMap<>();
-        stats.put("gameId", game.getGameId());
-        stats.put("status", game.getStatus());
-        stats.put("playerCount", game.getPlayers().size());
-        stats.put("aliveCount", game.getPlayers().stream().filter(GamePlayer::isAlive).count());
-        stats.put("targetCardType", game.getCurrentTargetCardType());
-
-        if (game.getCurrentRound() != null) {
-            stats.put("currentRound", Map.of(
-                "targetCardType", game.getCurrentTargetCardType(),
-                "currentPlayer", getCurrentPlayer(gameId),
-                "playedCardsCount", game.getCurrentRound().getPlayedCards().size()
-            ));
-        }
-
-        return stats;
     }
 
     /**

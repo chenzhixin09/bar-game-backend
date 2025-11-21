@@ -275,6 +275,18 @@ public class RoomManager {
     }
 
     /**
+     * 检查指定用户是否为房主
+     *
+     * @param roomId 房间ID
+     * @param userId 用户ID
+     * @return true如果是房主，false如果不是房主或房间不存在
+     */
+    public boolean isOwner(Long roomId, Long userId) {
+        Room room = roomMap.get(roomId);
+        return room != null && room.isOwner(userId);
+    }
+
+    /**
      * 获取玩家所在的房间
      *
      * @param playerId 玩家ID
