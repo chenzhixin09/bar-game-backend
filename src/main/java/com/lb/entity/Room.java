@@ -1,8 +1,8 @@
 package com.lb.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
-import com.lb.message.VO.room.RoomVO;
-import com.lb.message.VO.game.PlayerVO;
+import com.lb.message.vo.room.RoomVO;
+import com.lb.message.vo.game.PlayerVO;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 

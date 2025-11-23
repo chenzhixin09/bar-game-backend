@@ -13,15 +13,20 @@ public enum CmdType {
     // --------------- 房间模块 ---------------
 
     ROOM_JOIN("加入房间"),
-
     ROOM_LEAVE("离开房间"),
     ROOM_CHAT("房间聊天"),
+    PLAYER_PREPARE("玩家准备"),
+    PLAYER_CANCEL_PREPARE("玩家取消准备"),
+    
     // 推送型（后端→前端：保留 PUSH 后缀）
     ROOM_CHAT_PUSH("房间聊天广播"),
     ROOM_MEMBERS_PUSH("房间成员变动推送"),
     ROOM_STATE_PUSH("房间状态变动推送"),
 
     // --------------- 语音模块 ---------------
+    WEBRTC_OFFER("WebRTC连接请求"),
+    WEBRTC_ANSWER("WebRTC连接响应"),
+    WEBRTC_ICE_CANDIDATE("WebRTC ICE候选信息"),
 
 
     // --------------- 游戏模块 ---------------

@@ -1,4 +1,4 @@
-package com.lb.message.VO.game;
+package com.lb.message.vo.game;
 
 import lombok.Data;
 

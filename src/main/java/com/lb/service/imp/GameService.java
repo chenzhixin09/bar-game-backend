@@ -2,13 +2,14 @@ package com.lb.service.imp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lb.entity.Player;
+import com.lb.entity.Room;
 import com.lb.entity.game.Game;
 import com.lb.manager.ConnectionManager;
 import com.lb.manager.GameManager;
 import com.lb.manager.RoomManager;
 import com.lb.message.WebSocketMsg;
 import com.lb.message.dto.game.StartGameRequest;
-import com.lb.message.VO.game.StartGameVO;
+import com.lb.message.vo.game.StartGameVO;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
 import jakarta.annotation.Resource;
@@ -115,8 +116,9 @@ public class GameService {
             }
             Long userId = currentPlayer.getUserId();
 
+            Room currentRoom = roomManager.getRoomInfo(roomId);
 
-             if (roomManager.getRoomInfo(roomId) == null) {
+             if (currentRoom == null) {
                  return WebSocketMsg.error(
                          msg.getRequestId(),
                          ModuleType.GAME,
@@ -136,7 +138,7 @@ public class GameService {
                  );
              }
 
-             if (!roomManager.isOwner(roomId, userId)) {
+             if (currentRoom.isOwner(userId)) {
                  return WebSocketMsg.error(
                          msg.getRequestId(),
                          ModuleType.GAME,
@@ -146,17 +148,28 @@ public class GameService {
                  );
              }
 
-             //TODO
-//             校验房间中所有玩家是否都已准备
-//             if (!roomManager.allPlayersReady(roomId)) {
-//                 return WebSocketMsg.error(
-//                         msg.getRequestId(),
-//                         ModuleType.GAME,
-//                         msg.getCmd(),
-//                         400,
-//                         "有玩家未准备，无法开始游戏"
-//                 );
-//             }
+
+            if (!currentRoom.areAllPlayersReady()) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        msg.getCmd(),
+                        400,
+                        "还有玩家未准备，无法开始游戏"
+                );
+            }
+
+            // 校验房间内玩家数量是否足够开始游戏（至少需要2个玩家）
+            if (currentRoom.getCurrentPlayerCount() < 2) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        msg.getCmd(),
+                        400,
+                        "房间内玩家数量不足，至少需要2个玩家才能开始游戏"
+                );
+            }
+
 
              if (gameManager.roomExists(roomId)) {
                  return WebSocketMsg.error(
@@ -202,12 +215,7 @@ public class GameService {
                     roomId, game.getGameId(), game.getPlayers().size());
 
             // 返回简单的成功响应给请求者，不需要data数据
-            return WebSocketMsg.response(
-                    msg.getRequestId(),
-                    ModuleType.GAME,
-                    CmdType.START_GAME,
-                    null
-            );
+            return null;
 
         } catch (Exception e) {
             log.error("开始游戏失败: ", e);

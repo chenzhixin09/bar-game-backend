@@ -1,4 +1,4 @@
-package com.lb.message.VO.hall;
+package com.lb.message.vo.hall;
 
 /**
  * 在线人数列表响应

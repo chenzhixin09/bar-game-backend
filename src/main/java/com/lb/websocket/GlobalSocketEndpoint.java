@@ -6,7 +6,7 @@ import com.lb.entity.UserEntity;
 import com.lb.entity.Player;
 import com.lb.manager.ConnectionManager;
 import com.lb.mapper.UserMapper;
-import com.lb.message.VO.hall.OnlineListResponse;
+import com.lb.message.vo.hall.OnlineListResponse;
 import com.lb.message.WebSocketMsg;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
@@ -180,8 +180,10 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
             }
 
             WebSocketMsg<?> res = dispatcher.dispatch(msg, session);
+            if(res != null) {
+                sendMessage(session, res);
+            }
 
-            sendMessage(session, res);
 
         } catch (Exception e) {
             log.error("处理WebSocket消息时发生异常: userId={}, error={}", userId, e.getMessage(), e);

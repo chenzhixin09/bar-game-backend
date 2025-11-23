@@ -1,7 +1,7 @@
 package com.lb.controllers;
 
 import com.lb.entity.Room;
-import com.lb.message.VO.room.RoomVO;
+import com.lb.message.vo.room.RoomVO;
 import com.lb.service.imp.RoomService;
 import com.lb.entity.UserEntity;
 import com.lb.dto.resp.RoomResponse;

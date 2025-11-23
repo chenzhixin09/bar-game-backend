@@ -21,7 +21,7 @@ class PlayRecord {
 
 @Data
 public class Round {
-    private List<GamePlayer> players; // 当前轮的玩家
+    private List<GamePlayer> players; // 当前轮参与的玩家
     private int currentIndex;   // 当前玩家轮到谁
     private CardType targetCardType;   // 本轮目标牌
     private PlayRecord lastPlayRecord; // 上一轮出牌记录

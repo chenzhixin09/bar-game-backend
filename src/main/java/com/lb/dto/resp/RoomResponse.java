@@ -1,7 +1,7 @@
 package com.lb.dto.resp;
 
 
-import com.lb.message.VO.room.RoomVO;
+import com.lb.message.vo.room.RoomVO;
 import lombok.Data;
 
 import java.util.List;

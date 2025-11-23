@@ -7,3 +7,4 @@ mybatis-plus:
   type-aliases-package: com.lb.entity
   configuration:
     map-underscore-to-camel-case: true
+

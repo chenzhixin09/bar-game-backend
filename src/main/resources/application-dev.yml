@@ -6,9 +6,13 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
 
 server:
-  port: 8080
+  port: 443                     # 改成 8443 或者 443
   servlet:
     context-path: /api
+  ssl:
+    enabled: true
+    certificate: classpath:certs/server.crt
+    certificate-private-key: classpath:certs/server.key
 
 logging:
   level:

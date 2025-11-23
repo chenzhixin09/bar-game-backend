@@ -1,6 +1,6 @@
-package com.lb.message.VO.room;
+package com.lb.message.vo.room;
 
-import com.lb.message.VO.game.PlayerVO;
+import com.lb.message.vo.game.PlayerVO;
 import lombok.Data;
 
 import java.util.List;
