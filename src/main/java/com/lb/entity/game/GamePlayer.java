@@ -1,5 +1,6 @@
 package com.lb.entity.game;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.util.ArrayList;
@@ -9,10 +10,12 @@ import java.util.Random;
 @Data
 public class GamePlayer {
     private long playerId;
+
     private List<Card> handCards = new ArrayList<>();
+
     private boolean alive = true;
 
-    // 左轮六个槽位，true表示有子弹
+    @JsonIgnore  // 不序列化左轮信息，防止被前端看到
     private boolean[] revolver = new boolean[6];
 
     public GamePlayer(long playerId) {

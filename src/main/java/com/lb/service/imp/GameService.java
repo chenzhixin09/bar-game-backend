@@ -3,13 +3,18 @@ package com.lb.service.imp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lb.entity.Player;
 import com.lb.entity.Room;
-import com.lb.entity.game.Game;
+import com.lb.entity.game.*;
 import com.lb.manager.ConnectionManager;
 import com.lb.manager.GameManager;
 import com.lb.manager.RoomManager;
 import com.lb.message.WebSocketMsg;
 import com.lb.message.dto.game.StartGameRequest;
+import com.lb.message.dto.game.PlayCardsRequest;
+import com.lb.message.dto.game.ChallengeRequest;
 import com.lb.message.vo.game.StartGameVO;
+import com.lb.message.vo.game.PlayCardsVO;
+import com.lb.message.vo.game.ChallengeResultVO;
+import com.lb.message.vo.game.GameOverVO;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
 import jakarta.annotation.Resource;
@@ -194,27 +199,51 @@ public class GameService {
             }
             game.startGame();
 
-            // 构建广播数据给房间内所有玩家
-            StartGameVO broadcastVO = new StartGameVO();
-            broadcastVO.setGameId(game.getGameId());
-            broadcastVO.setGamePlayers(game.getPlayers());
-            broadcastVO.setRound(game.getCurrentRound());
+            // 为每个玩家创建专属的StartGameVO并单独发送
+            List<GamePlayer> allGamePlayers = game.getPlayers();
+            int successCount = 0;
 
-            // 广播游戏开始消息给房间内所有玩家
-            WebSocketMsg<StartGameVO> broadcastMsg = WebSocketMsg.push(
-                    ModuleType.GAME,
-                    CmdType.GAME_STARTED,
-                    broadcastVO
-            );
+            for (GamePlayer gamePlayer : allGamePlayers) {
+                try {
+                    // 创建只包含当前玩家信息的StartGameVO
+                    StartGameVO personalVO = new StartGameVO();
+                    personalVO.setGameId(game.getGameId());
+                    personalVO.setGamePlayers(gamePlayer); // 只设置当前玩家的信息
+                    personalVO.setFirstPlayerId(game.getCurrentRound().getCurrentPlayer().getPlayerId());
+                    personalVO.setTargetCardType(game.getCurrentRound().getTargetCardType());
+                    personalVO.setRoundNumber(game.getCurrentRound().getRoundNumber());
 
-            // 向游戏内所有玩家广播游戏开始消息
-            int broadcastCount = broadcastToGame(game.getGameId(), broadcastMsg);
-            log.info("游戏开始广播完成，成功发送消息数: {}", broadcastCount);
+                    // 创建给当前玩家的消息
+                    WebSocketMsg<StartGameVO> personalMsg = WebSocketMsg.push(
+                            ModuleType.GAME,
+                            CmdType.GAME_STARTED,
+                            personalVO
+                    );
+
+                    // 只向当前玩家发送消息
+                    String jsonMessage = objectMapper.writeValueAsString(personalMsg);
+                    boolean success = connectionManager.sendMessageToUser(gamePlayer.getPlayerId(), jsonMessage);
+
+                    if (success) {
+                        successCount++;
+                        log.debug("成功向玩家发送游戏开始消息：playerId={}, gameId={}",
+                                gamePlayer.getPlayerId(), game.getGameId());
+                    } else {
+                        log.warn("向玩家发送游戏开始消息失败：playerId={}, gameId={}",
+                                gamePlayer.getPlayerId(), game.getGameId());
+                    }
+                } catch (Exception e) {
+                    log.error("为玩家创建消息失败：playerId={}, error={}",
+                            gamePlayer.getPlayerId(), e.getMessage(), e);
+                }
+            }
+
+            log.info("个性化游戏开始广播完成，成功发送消息数: {}, 目标玩家数: {}",
+                    successCount, allGamePlayers.size());
 
             log.info("游戏开始成功，房间ID: {}, 游戏ID: {}, 玩家数: {}",
                     roomId, game.getGameId(), game.getPlayers().size());
 
-            // 返回简单的成功响应给请求者，不需要data数据
             return null;
 
         } catch (Exception e) {
@@ -236,7 +265,130 @@ public class GameService {
      * @return 响应消息
      */
     public WebSocketMsg<?> playCards(WebSocketMsg<?> msg, WebSocketSession session) {
-        return null;
+        try {
+            // 解析请求数据
+            PlayCardsRequest request = (PlayCardsRequest) msg.getData();
+            if (request == null || request.getGameId() == null || request.getCards() == null || request.getCards().isEmpty()) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.PLAY_CARDS,
+                        400,
+                        "请求参数不完整"
+                );
+            }
+
+            // 获取当前玩家ID
+            String connectionId = session.getId();
+            Player player = connectionManager.getPlayerByConnectionId(connectionId);
+            if (player == null) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.PLAY_CARDS,
+                        400,
+                        "用户未登录或连接异常"
+                );
+            }
+
+            Long playerId = player.getUserId();
+            Long gameId = request.getGameId();
+
+            // 获取游戏对象
+            Game game = gameManager.getGame(gameId);
+            if (game == null) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.PLAY_CARDS,
+                        404,
+                        "游戏不存在"
+                );
+            }
+
+            // 检查游戏状态
+            if (game.getStatus() != com.lb.entity.game.GameStatus.PLAYING) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.PLAY_CARDS,
+                        400,
+                        "游戏未在进行中"
+                );
+            }
+
+            // 检查玩家是否在游戏中
+            if (!game.hasPlayer(playerId)) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.PLAY_CARDS,
+                        400,
+                        "玩家不在此游戏中"
+                );
+            }
+
+            // 转换CardType列表为Card对象列表
+            List<Card> cardsToPlay = request.getCards().stream()
+                    .map(Card::new)
+                    .collect(java.util.stream.Collectors.toList());
+
+            // 获取玩家对象
+            GamePlayer gamePlayer = game.getPlayerByPlayerId(playerId);
+            if (gamePlayer == null) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.PLAY_CARDS,
+                        400,
+                        "玩家在游戏中不存在"
+                );
+            }
+
+            // 执行出牌逻辑
+            game.playCards(playerId, cardsToPlay);
+
+            // 构造返回数据
+            PlayCardsVO playCardsVO = new PlayCardsVO();
+            playCardsVO.setGameId(gameId);
+            playCardsVO.setRoundNumber(game.getRoundNumber());
+            playCardsVO.setPlayerId(playerId);
+            playCardsVO.setCardsCount(cardsToPlay.size());
+            playCardsVO.setRemainingCards(gamePlayer.getHandCards().size());
+            playCardsVO.setNextPlayerId(game.getCurrentRound().getCurrentPlayer().getPlayerId());
+
+            // 构造响应消息
+            WebSocketMsg<PlayCardsVO> response = WebSocketMsg.response(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.PLAYER_PLAYED,
+                    playCardsVO
+            );
+
+            // 向游戏中所有玩家广播出牌结果
+            broadcastToGame(gameId, response);
+
+            return null;
+
+        } catch (IllegalArgumentException e) {
+            log.warn("玩家出牌失败，参数错误: {}", e.getMessage());
+            return WebSocketMsg.error(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.PLAY_CARDS,
+                    400,
+                    "出牌失败: " + e.getMessage()
+            );
+        } catch (Exception e) {
+            log.error("玩家出牌异常: ", e);
+            return WebSocketMsg.error(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.PLAY_CARDS,
+                    500,
+                    "出牌异常: " + e.getMessage()
+            );
+        }
     }
 
     /**
@@ -246,6 +398,190 @@ public class GameService {
      * @return 响应消息
      */
     public WebSocketMsg<?> challenge(WebSocketMsg<?> msg, WebSocketSession session) {
-        return null;
+        try {
+            // 解析请求数据
+            ChallengeRequest request = (ChallengeRequest) msg.getData();
+            if (request == null || request.getGameId() == null) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.CHALLENGE,
+                        400,
+                        "游戏ID不能为空"
+                );
+            }
+
+            // 获取当前玩家ID
+            String connectionId = session.getId();
+            Player player = connectionManager.getPlayerByConnectionId(connectionId);
+            if (player == null) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.CHALLENGE,
+                        400,
+                        "用户未登录或连接异常"
+                );
+            }
+
+            Long playerId = player.getUserId();
+            Long gameId = request.getGameId();
+
+            // 获取游戏对象
+            Game game = gameManager.getGame(gameId);
+            if (game == null) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.CHALLENGE,
+                        404,
+                        "游戏不存在"
+                );
+            }
+
+            // 检查游戏状态
+            if (game.getStatus() != com.lb.entity.game.GameStatus.PLAYING) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.CHALLENGE,
+                        400,
+                        "游戏未在进行中"
+                );
+            }
+
+            // 检查玩家是否在游戏中
+            if (!game.hasPlayer(playerId)) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.CHALLENGE,
+                        400,
+                        "玩家不在此游戏中"
+                );
+            }
+
+            // 在质疑前获取当前轮次的基本信息
+            int currentRoundNumber = game.getRoundNumber();
+            Round currentRoundBeforeChallenge = game.getCurrentRound();
+
+            // 获取质疑前的轮次信息
+            Long lastPlayerId = null;
+            List<Card> playedCards = null;
+            if (currentRoundBeforeChallenge != null && currentRoundBeforeChallenge.getLastPlayRecord() != null) {
+                lastPlayerId = currentRoundBeforeChallenge.getLastPlayRecord().getPlayer().getPlayerId();
+                playedCards = currentRoundBeforeChallenge.getLastPlayRecord().getCards();
+            }
+
+            // 执行质疑逻辑（质疑后会自动开启新轮次）
+            game.challenge(playerId);
+
+            // 汇总质疑结果数据
+            ChallengeResultVO challengeResultVO = new ChallengeResultVO();
+            challengeResultVO.setGameId(gameId);
+            challengeResultVO.setRoundNumber(currentRoundNumber); // 使用质疑前的轮次号
+            challengeResultVO.setLastPlayerId(lastPlayerId);
+            challengeResultVO.setPlayedCards(playedCards);
+
+            // 获取质疑结果信息 - 从Game对象中获取上一轮输家信息
+            if (game.getLastRoundLoser() != null) {
+                challengeResultVO.setLoserId(game.getLastRoundLoser().getPlayerId());
+                challengeResultVO.setLoserDead(!game.getLastRoundLoser().isAlive());
+            }
+
+            // 构造质疑结果广播消息
+            WebSocketMsg<ChallengeResultVO> challengeResponse = WebSocketMsg.push(
+                    ModuleType.GAME,
+                    CmdType.CHALLENGE_RESULT,
+                    challengeResultVO
+            );
+
+            // 向游戏中所有玩家广播质疑结果
+            broadcastToGame(gameId, challengeResponse);
+
+            // 检查游戏是否结束
+            if (game.getStatus() == GameStatus.FINISHED) {
+                // 游戏结束，发送游戏结束通知
+                Long WinnerId = game.getWinner().getPlayerId();
+                GameOverVO gameOverVO = new GameOverVO();
+                gameOverVO.setGameId(gameId);
+                gameOverVO.setPlayerId(WinnerId);
+                gameOverVO.setTotalRounds(game.getRoundNumber());
+
+                WebSocketMsg<GameOverVO> gameOverResponse = WebSocketMsg.push(
+                        ModuleType.GAME,
+                        CmdType.GAME_FINISHED,
+                        gameOverVO
+                );
+
+                broadcastToGame(gameId, gameOverResponse);
+
+                log.info("游戏结束，游戏ID: {}, 获胜者: {}, 总轮数: {}",
+                        gameId, WinnerId, game.getRoundNumber());
+            } else {
+                // 游戏继续，为下一轮创建个性化数据并分别发送给玩家
+                List<GamePlayer> currentGamePlayers = game.getPlayers();
+                int successCount = 0;
+
+                for (GamePlayer gamePlayer : currentGamePlayers) {
+                    try {
+                        // 创建只包含当前玩家信息的StartGameVO用于新一轮
+                        StartGameVO nextRoundVO = new StartGameVO();
+                        nextRoundVO.setGameId(gameId);
+                        nextRoundVO.setGamePlayers(gamePlayer); // 只设置当前玩家的信息
+                        nextRoundVO.setFirstPlayerId(game.getCurrentRound().getCurrentPlayer().getPlayerId());
+                        nextRoundVO.setTargetCardType(game.getCurrentRound().getTargetCardType());
+                        nextRoundVO.setRoundNumber(game.getCurrentRound().getRoundNumber());
+
+                        // 创建给当前玩家的消息
+                        WebSocketMsg<StartGameVO> nextRoundMsg = WebSocketMsg.push(
+                                ModuleType.GAME,
+                                CmdType.NEW_ROUND,
+                                nextRoundVO
+                        );
+
+                        // 只向当前玩家发送消息
+                        String jsonMessage = objectMapper.writeValueAsString(nextRoundMsg);
+                        boolean success = connectionManager.sendMessageToUser(gamePlayer.getPlayerId(), jsonMessage);
+
+                        if (success) {
+                            successCount++;
+                            log.debug("成功向玩家发送新一轮消息：playerId={}, gameId={}, roundNumber={}",
+                                    gamePlayer.getPlayerId(), gameId, game.getCurrentRound().getRoundNumber());
+                        } else {
+                            log.warn("向玩家发送新一轮消息失败：playerId={}, gameId={}",
+                                    gamePlayer.getPlayerId(), gameId);
+                        }
+                    } catch (Exception e) {
+                        log.error("为玩家创建新一轮消息失败：playerId={}, error={}",
+                                gamePlayer.getPlayerId(), e.getMessage(), e);
+                    }
+                }
+
+                log.info("新一轮个性化广播完成，成功发送消息数: {}, 目标玩家数: {}",
+                        successCount, currentGamePlayers.size());
+            }
+
+            return null;
+
+        } catch (IllegalArgumentException e) {
+            log.warn("玩家质疑失败，参数错误: {}", e.getMessage());
+            return WebSocketMsg.error(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.CHALLENGE,
+                    400,
+                    "质疑失败: " + e.getMessage()
+            );
+        } catch (Exception e) {
+            log.error("玩家质疑异常: ", e);
+            return WebSocketMsg.error(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.CHALLENGE,
+                    500,
+                    "质疑异常: " + e.getMessage()
+            );
+        }
     }
 }

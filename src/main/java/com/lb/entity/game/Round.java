@@ -7,18 +7,6 @@ import java.util.List;
 import java.util.Random;
 import java.util.stream.Collectors;
 
-// 出牌记录类
-@Data
-class PlayRecord {
-    private GamePlayer player;      // 出牌的玩家
-    private List<Card> cards;       // 实际出的牌
-
-    public PlayRecord(GamePlayer player, List<Card> cards) {
-        this.player = player;
-        this.cards = new ArrayList<>(cards);
-    }
-}
-
 @Data
 public class Round {
     private List<GamePlayer> players; // 当前轮参与的玩家
@@ -69,7 +57,7 @@ public class Round {
         // 检查边界情况：只有两名玩家且另一个玩家手牌为0
         if (players.size() == 2) {
             for (GamePlayer otherPlayer : players) {
-                if (otherPlayer != player && otherPlayer.getHandCards().isEmpty()) {
+                if (otherPlayer != player && otherPlayer.hasNoCards()) {
                     throw new IllegalStateException("对手已无手牌，必须质疑而不是出牌");
                 }
             }

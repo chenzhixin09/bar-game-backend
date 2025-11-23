@@ -37,10 +37,7 @@ public enum CmdType {
 
     // 推送型（后端→前端：事件命名，添加事件描述）
     GAME_STARTED("游戏开始通知"),
-    DEAL_CARDS("发牌完成通知"),
-    ROUND_START("新轮次开始通知"),
     PLAYER_PLAYED("玩家出牌广播"),
-    NEXT_PLAYER("下一位玩家通知"),
     CHALLENGE_RESULT("质疑结果通知"),
     NEW_ROUND("新一轮开始通知"),
     GAME_FINISHED("游戏结束通知");

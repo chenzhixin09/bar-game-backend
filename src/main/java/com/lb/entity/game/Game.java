@@ -13,6 +13,7 @@ public class Game {
     private GameStatus status = GameStatus.WAITING;
     private Round currentRound;
     private GamePlayer lastRoundLoser; // 上一轮的输家
+    private GamePlayer winner;   //胜利者
     private int roundNumber = 1; // 轮次编号，从1开始
 
     public Game(Long gameId) {
@@ -61,6 +62,8 @@ public class Game {
         long aliveCount = players.stream().filter(GamePlayer::isAlive).count();
         if (aliveCount <= 1) {
             status = GameStatus.FINISHED;
+            // 设置获胜者为唯一存活的玩家，如果没有存活的玩家则设为null
+            winner = players.stream().filter(GamePlayer::isAlive).findFirst().orElse(null);
         }
     }
 
