@@ -91,29 +91,6 @@ public class GameManager {
         return gameId != null ? gameMap.get(gameId) : null;
     }
 
-    /**
-     * 玩家加入游戏
-     */
-    public void joinGame(Long gameId, long playerId) {
-        Game game = gameMap.get(gameId);
-        if (game != null) {
-            GamePlayer player = new GamePlayer(playerId);
-            game.addPlayer(player);
-            playerGameMap.put(playerId, gameId);
-        }
-    }
-
-    /**
-     * 开始游戏
-     */
-    public boolean startGame(Long gameId) {
-        Game game = gameMap.get(gameId);
-        if (game != null && game.getStatus() == GameStatus.WAITING && game.getPlayers().size() >= 2) {
-            game.startGame();
-            return true;
-        }
-        return false;
-    }
 
 
     /**
@@ -141,7 +118,7 @@ public class GameManager {
     /**
      * 清理游戏实例
      */
-    private void cleanupGame(Long gameId) {
+    public void cleanupGame(Long gameId) {
         Game game = gameMap.remove(gameId);
         if (game != null) {
             // 清理房间映射

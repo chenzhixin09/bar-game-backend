@@ -107,4 +107,55 @@ public class Game {
     public CardType getCurrentTargetCardType() {
         return currentRound != null ? currentRound.getTargetCardType() : null;
     }
+
+    /**
+     * 游戏结束时清理所有状态，解除所有对象引用以便GC回收
+     * 确保没有内存泄漏
+     */
+    public void endGame() {
+        System.out.println("开始清理游戏状态， gameId: " + gameId);
+
+        try {
+            // 1. 重置游戏状态
+            this.status = GameStatus.WAITING;
+
+            // 2. 清理玩家列表
+            if (players != null) {
+                // 清理每个玩家的内部状态
+                for (GamePlayer player : players) {
+                    if (player != null) {
+                        player.clearPlayerState();
+                    }
+                }
+                players.clear();
+                players = null;
+            }
+
+            // 3. 清理玩家映射表
+            if (playerMap != null) {
+                playerMap.clear();
+                playerMap = null;
+            }
+
+            // 4. 清理当前回合对象
+            if (currentRound != null) {
+                currentRound.clearRound();
+                currentRound = null;
+            }
+
+            // 5. 清理输家和赢家引用
+            this.lastRoundLoser = null;
+            this.winner = null;
+
+            // 6. 重置轮次编号
+            this.roundNumber = 1;
+
+            System.out.println("游戏状态清理完成， gameId: " + gameId);
+
+        } catch (Exception e) {
+            System.err.println("清理游戏状态时发生异常， gameId: " + gameId + ", error: " + e.getMessage());
+            e.printStackTrace();
+        }
+    }
+
 }

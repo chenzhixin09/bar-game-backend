@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lb.entity.Player;
 import com.lb.entity.Room;
 import com.lb.entity.game.*;
+import com.lb.exp.CardException;
 import com.lb.manager.ConnectionManager;
 import com.lb.manager.GameManager;
 import com.lb.manager.RoomManager;
@@ -15,6 +16,7 @@ import com.lb.message.vo.game.StartGameVO;
 import com.lb.message.vo.game.PlayCardsVO;
 import com.lb.message.vo.game.ChallengeResultVO;
 import com.lb.message.vo.game.GameOverVO;
+import com.lb.message.vo.game.PlayerSeatsVO;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
 import jakarta.annotation.Resource;
@@ -100,7 +102,7 @@ public class GameService {
     public WebSocketMsg<?> startGame(WebSocketMsg<?> msg, WebSocketSession session) {
         try {
             // 解析请求数据
-            StartGameRequest request = (StartGameRequest) msg.getData();
+            StartGameRequest request = objectMapper.convertValue(msg.getData(), StartGameRequest.class);
             if (request == null || request.getRoomId() == null) {
                 return WebSocketMsg.error(
                         msg.getRequestId(),
@@ -143,7 +145,7 @@ public class GameService {
                  );
              }
 
-             if (currentRoom.isOwner(userId)) {
+             if (!currentRoom.isOwner(userId)) {
                  return WebSocketMsg.error(
                          msg.getRequestId(),
                          ModuleType.GAME,
@@ -199,6 +201,21 @@ public class GameService {
             }
             game.startGame();
 
+            // 先向所有玩家广播座位信息
+            PlayerSeatsVO seatsVO = new PlayerSeatsVO();
+            seatsVO.setGameId(game.getGameId());
+            seatsVO.setPlayerIds(game.getPlayers().stream()
+                    .map(GamePlayer::getPlayerId)
+                    .collect(java.util.stream.Collectors.toList()));
+
+            WebSocketMsg<PlayerSeatsVO> seatsMsg = WebSocketMsg.push(
+                    ModuleType.GAME,
+                    CmdType.PLAYER_SEATS,
+                    seatsVO
+            );
+
+            broadcastToGame(game.getGameId(), seatsMsg);
+
             // 为每个玩家创建专属的StartGameVO并单独发送
             List<GamePlayer> allGamePlayers = game.getPlayers();
             int successCount = 0;
@@ -244,7 +261,13 @@ public class GameService {
             log.info("游戏开始成功，房间ID: {}, 游戏ID: {}, 玩家数: {}",
                     roomId, game.getGameId(), game.getPlayers().size());
 
-            return null;
+            // 返回游戏开始成功的响应
+            return WebSocketMsg.response(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.START_GAME,
+                    null
+            );
 
         } catch (Exception e) {
             log.error("开始游戏失败: ", e);
@@ -267,7 +290,7 @@ public class GameService {
     public WebSocketMsg<?> playCards(WebSocketMsg<?> msg, WebSocketSession session) {
         try {
             // 解析请求数据
-            PlayCardsRequest request = (PlayCardsRequest) msg.getData();
+            PlayCardsRequest request = objectMapper.convertValue(msg.getData(), PlayCardsRequest.class);
             if (request == null || request.getGameId() == null || request.getCards() == null || request.getCards().isEmpty()) {
                 return WebSocketMsg.error(
                         msg.getRequestId(),
@@ -368,9 +391,24 @@ public class GameService {
             // 向游戏中所有玩家广播出牌结果
             broadcastToGame(gameId, response);
 
-            return null;
+            return WebSocketMsg.response(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.PLAY_CARDS,
+                    "出牌成功"
+            );
 
-        } catch (IllegalArgumentException e) {
+        }catch (CardException e) {
+            log.warn("对手已无手牌，必须质疑而不是出牌: {}", e.getMessage());
+            return WebSocketMsg.error(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.PLAY_CARDS,
+                    200,
+                    "对手已无手牌，必须质疑而不是出牌"
+            );
+        }
+        catch (IllegalArgumentException e) {
             log.warn("玩家出牌失败，参数错误: {}", e.getMessage());
             return WebSocketMsg.error(
                     msg.getRequestId(),
@@ -400,7 +438,7 @@ public class GameService {
     public WebSocketMsg<?> challenge(WebSocketMsg<?> msg, WebSocketSession session) {
         try {
             // 解析请求数据
-            ChallengeRequest request = (ChallengeRequest) msg.getData();
+            ChallengeRequest request = objectMapper.convertValue(msg.getData(), ChallengeRequest.class);
             if (request == null || request.getGameId() == null) {
                 return WebSocketMsg.error(
                         msg.getRequestId(),
@@ -518,6 +556,10 @@ public class GameService {
 
                 log.info("游戏结束，游戏ID: {}, 获胜者: {}, 总轮数: {}",
                         gameId, WinnerId, game.getRoundNumber());
+
+                //清理游戏状态
+                game.endGame();
+                gameManager.cleanupGame(gameId);
             } else {
                 // 游戏继续，为下一轮创建个性化数据并分别发送给玩家
                 List<GamePlayer> currentGamePlayers = game.getPlayers();
@@ -562,7 +604,13 @@ public class GameService {
                         successCount, currentGamePlayers.size());
             }
 
-            return null;
+                        // 返回出牌成功的响应
+            return WebSocketMsg.response(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.PLAY_CARDS,
+                    "质疑成功"
+            );
 
         } catch (IllegalArgumentException e) {
             log.warn("玩家质疑失败，参数错误: {}", e.getMessage());
