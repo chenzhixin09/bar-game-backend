@@ -14,17 +14,13 @@ public class Round {
     private PlayRecord lastPlayRecord; // 上一轮出牌记录
     private GamePlayer challenger;     // 质疑者
     private GamePlayer currentLoser;   //当前轮次的输者
-    private boolean clockwise;   // 本轮方向：true=顺时针，false=逆时针
-    private int roundNumber; // 轮次编号，用于决定方向
+    private int roundNumber; // 轮次编号
 
     public Round(List<GamePlayer> players, GamePlayer lastRoundLoser, int roundNumber) {
         this.players = players;
         this.roundNumber = roundNumber;
         // Round自己选择目标牌
         this.targetCardType = CardType.values()[new Random().nextInt(3)]; // Q/K/A;
-
-        // 奇数轮顺时针，偶数轮逆时针
-        this.clockwise = (roundNumber % 2 == 1);
 
         // 选择起手玩家：上一轮输家存活则由他开始，否则随机
         if (lastRoundLoser != null && players.contains(lastRoundLoser)) {
@@ -39,8 +35,6 @@ public class Round {
             // 清空旧牌并发新牌
             player.getHandCards().clear();
             player.getHandCards().addAll(roundDeck.dealCards(5));
-            // 重置左轮手枪
-            player.reloadRevolver();
         }
     }
 
@@ -51,6 +45,11 @@ public class Round {
     public void playCards(GamePlayer player, List<Card> cards) {
         if (player != getCurrentPlayer()) {
             throw new IllegalStateException("不是当前玩家回合");
+        }
+        
+                // 检查当前玩家是否有手牌
+        if (player.hasNoCards()) {
+            throw new CardException("当前玩家已无手牌，应跳过该玩家回合");
         }
 
         if (cards.size() > 3 || cards.isEmpty()) {
@@ -106,13 +105,20 @@ public class Round {
 
     
     public void nextPlayer() {
-        if (clockwise) {
-            // 顺时针：索引递增
+        int attempts = 0;
+
+        do {
+            // 固定顺时针：索引递增
             currentIndex = (currentIndex + 1) % players.size();
-        } else {
-            // 逆时针：索引递减
-            currentIndex = (currentIndex - 1 + players.size()) % players.size();
-        }
+
+            attempts++;
+
+            // 防止无限循环：如果检查了所有玩家，则停止
+            if (attempts >= players.size()) {
+                break;
+            }
+
+        } while (players.get(currentIndex).hasNoCards()); // 跳过无牌玩家
     }
 
     public boolean isRoundFinished() {
@@ -147,8 +153,6 @@ public class Round {
             this.challenger = null;
             this.currentLoser = null;
 
-            // 6. 重置方向标志
-            this.clockwise = true;
 
             // 7. 重置轮次编号
             this.roundNumber = 0;
