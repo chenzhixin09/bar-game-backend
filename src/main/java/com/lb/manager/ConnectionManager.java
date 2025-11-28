@@ -1,18 +1,20 @@
 package com.lb.manager;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lb.entity.Player;
+import com.lb.message.vo.hall.OnlineListResponse;
+import com.lb.message.WebSocketMsg;
+import com.lb.message.enums.CmdType;
+import com.lb.message.enums.ModuleType;
+import com.lb.net.ConnectionContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import org.springframework.web.socket.WebSocketSession;
-import org.springframework.web.socket.TextMessage;
+import java.util.stream.Collectors;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * WebSocket连接管理器
@@ -27,24 +29,20 @@ import java.util.concurrent.TimeUnit;
 public class ConnectionManager {
 
     // 纯连接管理：只管理物理连接
-    private final Map<String, WebSocketSession> connections = new ConcurrentHashMap<>(); // connectionId -> WebSocketSession
+    private final Map<String, ConnectionContext> connections = new ConcurrentHashMap<>(); // connectionId -> ConnectionContext
 
     // 用户状态管理器
     @Autowired
     private UserStateManager userStateManager;
 
-    // 心跳检测
-    private final ScheduledExecutorService heartbeatExecutor = Executors.newScheduledThreadPool(1);
-    private static final long HEARTBEAT_INTERVAL = 30; // 秒
-    private static final long CONNECTION_TIMEOUT = 300; // 5分钟超时
+    // ObjectMapper用于JSON序列化
+    private static final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
      * 初始化连接管理器
      */
     public ConnectionManager() {
-        // 启动心跳检测任务
-        startHeartbeatCheck();
-        log.info("ConnectionManager初始化完成，心跳检测已启动");
+        log.info("ConnectionManager初始化完成");
     }
 
     // ==================== 连接管理核心方法 ====================
@@ -54,11 +52,11 @@ public class ConnectionManager {
      * 处理连接建立，将用户状态与连接关联
      *
      * @param connectionId 连接ID（通常使用Session.getId()）
-     * @param session WebSocket会话
+     * @param connectionContext 连接上下文
      * @param player 玩家对象
      * @return 是否为新连接，false表示重复连接
      */
-    public boolean addConnection(String connectionId, WebSocketSession session, Player player) {
+    public boolean addConnection(String connectionId, ConnectionContext connectionContext, Player player) {
         // 1. 检查用户是否已有连接（重复连接）
         if (userStateManager.isUserOnline(player.getUserId())) {
             String oldConnectionId = userStateManager.getConnectionIdByUserId(player.getUserId());
@@ -69,7 +67,7 @@ public class ConnectionManager {
         }
 
         // 2. 添加物理连接
-        connections.put(connectionId, session);
+        connections.put(connectionId, connectionContext);
 
         // 3. 更新用户状态管理器
         userStateManager.addOrUpdateUserState(player.getUserId(), player);
@@ -106,9 +104,9 @@ public class ConnectionManager {
      * 获取连接
      *
      * @param connectionId 连接ID
-     * @return WebSocket会话，如果不存在则返回null
+     * @return ConnectionContext，如果不存在则返回null
      */
-    public WebSocketSession getConnection(String connectionId) {
+    public ConnectionContext getConnection(String connectionId) {
         return connections.get(connectionId);
     }
 
@@ -116,9 +114,9 @@ public class ConnectionManager {
      * 根据用户ID获取连接
      *
      * @param userId 用户ID
-     * @return WebSocket会话，如果用户不在线则返回null
+     * @return ConnectionContext，如果用户不在线则返回null
      */
-    public WebSocketSession getConnectionByUserId(Long userId) {
+    public ConnectionContext getConnectionByUserId(Long userId) {
         String connectionId = userStateManager.getConnectionIdByUserId(userId);
         return connectionId != null ? connections.get(connectionId) : null;
     }
@@ -165,15 +163,9 @@ public class ConnectionManager {
      * @return 是否发送成功
      */
     public boolean sendMessage(String connectionId, String message) {
-        WebSocketSession session = connections.get(connectionId);
-        if (session != null && session.isOpen()) {
-            try {
-                session.sendMessage(new TextMessage(message));
-                return true;
-            } catch (Exception e) {
-                log.error("发送消息失败: connectionId={}, error={}", connectionId, e.getMessage());
-                return false;
-            }
+        ConnectionContext connectionContext = connections.get(connectionId);
+        if (connectionContext != null && connectionContext.isOpen()) {
+            return connectionContext.sendMessage(message);
         }
         return false;
     }
@@ -199,19 +191,64 @@ public class ConnectionManager {
     public int broadcastToAll(String message) {
         int successCount = 0;
 
-        for (Map.Entry<String, WebSocketSession> entry : connections.entrySet()) {
-            WebSocketSession session = entry.getValue();
-            if (session != null && session.isOpen()) {
-                try {
-                    session.sendMessage(new TextMessage(message));
+        for (Map.Entry<String, ConnectionContext> entry : connections.entrySet()) {
+            ConnectionContext connectionContext = entry.getValue();
+            if (connectionContext != null && connectionContext.isOpen()) {
+                if (connectionContext.sendMessage(message)) {
                     successCount++;
-                } catch (Exception e) {
-                    log.error("广播消息失败: connectionId={}, error={}", entry.getKey(), e.getMessage());
+                } else {
+                    log.error("广播消息失败: connectionId={}", entry.getKey());
                 }
             }
         }
 
         return successCount;
+    }
+
+    /**
+     * 广播在线用户列表给所有连接的客户端
+     */
+    public void broadcastAllOnlineUsers() {
+        try {
+            // 获取所有在线玩家
+            List<Player> onlinePlayers = getAllOnlinePlayers();
+
+            // 构建在线用户数据
+            List<OnlineListResponse.OnlineUserVO> onlineUserData = onlinePlayers.stream()
+                .filter(player -> player.getUsername() != null && !player.getUsername().trim().isEmpty())
+                .map(player -> {
+                    OnlineListResponse.OnlineUserVO userInfo = new OnlineListResponse.OnlineUserVO();
+                    userInfo.setUserId(player.getUserId());
+                    userInfo.setUsername(player.getUsername());
+                    userInfo.setStatus(player.getStatusDescription());
+                    userInfo.setLocation(player.getLocationDescription());
+                    userInfo.setNickName(player.getNickName());
+                    return userInfo;
+                })
+                .collect(Collectors.toList());
+
+            // 构建业务数据体
+            OnlineListResponse data = new OnlineListResponse();
+            data.setOnlineCount(onlineUserData.size());
+            data.setOnlineUsers(onlineUserData);
+
+            // 使用 WebSocketMsg 构建广播消息
+            WebSocketMsg<OnlineListResponse> broadcastMessage = WebSocketMsg.push(
+                ModuleType.HALL,
+                CmdType.ONLINE_LIST,
+                data
+            );
+
+            // 序列化消息并广播
+            String messageJson = objectMapper.writeValueAsString(broadcastMessage);
+            int successCount = broadcastToAll(messageJson);
+
+            log.info("广播在线用户列表完成: 在线人数={}, 成功发送数量={}",
+                    onlineUserData.size(), successCount);
+
+        } catch (Exception e) {
+            log.error("广播在线用户列表时发生异常: error={}", e.getMessage(), e);
+        }
     }
 
     // ==================== 统计和查询方法 ====================
@@ -255,55 +292,7 @@ public class ConnectionManager {
     public List<Player> getAllOnlinePlayers() {
         return userStateManager.getAllOnlineUsers();
     }
-    // ==================== 心跳检测方法 ====================
-
-    /**
-     * 启动心跳检测
-     */
-    private void startHeartbeatCheck() {
-        heartbeatExecutor.scheduleAtFixedRate(
-            this::checkHeartbeat,
-            HEARTBEAT_INTERVAL,
-            HEARTBEAT_INTERVAL,
-            TimeUnit.SECONDS
-        );
-    }
-
-    /**
-     * 检查所有连接的心跳状态
-     * 委托给用户状态管理器处理超时检查
-     */
-    private void checkHeartbeat() {
-        // 通过用户状态管理器查找超时用户
-        List<Long> timeoutUsers = userStateManager.findTimeoutUsers(5); // 5分钟超时
-
-        // 移除超时用户的连接
-        for (Long userId : timeoutUsers) {
-            String connectionId = userStateManager.getConnectionIdByUserId(userId);
-            if (connectionId != null) {
-                log.warn("连接超时: userId={}, connectionId={}", userId, connectionId);
-                removeConnection(connectionId);
-            }
-        }
-
-        if (!timeoutUsers.isEmpty()) {
-            log.info("心跳检测完成，清理了{}个超时连接", timeoutUsers.size());
-        }
-    }
-
-    /**
-     * 更新玩家心跳时间
-     * 委托给用户状态管理器处理
-     *
-     * @param userId 用户ID
-     */
-    public void updatePlayerHeartbeat(Long userId) {
-        Player player = userStateManager.getUserState(userId);
-        if (player != null) {
-            player.updateLastActiveTime();
-        }
-    }
-
+    
     // ==================== 辅助方法 ====================
 
     /**
@@ -312,10 +301,10 @@ public class ConnectionManager {
     public void cleanup() {
         log.info("开始清理所有WebSocket连接，当前连接数: {}", connections.size());
 
-        connections.values().forEach(session -> {
+        connections.values().forEach(connectionContext -> {
             try {
-                if (session.isOpen()) {
-                    session.close();
+                if (connectionContext.isOpen()) {
+                    connectionContext.close();
                 }
             } catch (Exception e) {
                 log.error("关闭连接时出错: {}", e.getMessage());
@@ -326,9 +315,6 @@ public class ConnectionManager {
 
         // 清理用户状态管理器
         userStateManager.cleanup();
-
-        // 关闭心跳检测线程池
-        heartbeatExecutor.shutdown();
 
         log.info("ConnectionManager清理完成");
     }
@@ -342,12 +328,12 @@ public class ConnectionManager {
     public Map<String, Object> getConnectionInfo(String connectionId) {
         Map<String, Object> info = new HashMap<>();
 
-        WebSocketSession session = connections.get(connectionId);
+        ConnectionContext connectionContext = connections.get(connectionId);
         Long userId = userStateManager.getUserIdByConnectionId(connectionId);
 
-        if (session != null) {
-            info.put("sessionId", session.getId());
-            info.put("isOpen", session.isOpen());
+        if (connectionContext != null) {
+            info.put("sessionId", connectionContext.getId());
+            info.put("isOpen", connectionContext.isOpen());
         }
 
         if (userId != null) {

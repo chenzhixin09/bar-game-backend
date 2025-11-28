@@ -121,12 +121,7 @@ public class Player {
     @TableField("player_data")
     private String playerData;
 
-    /**
-     * 最后活跃时间 - 用于心跳检测
-     */
-    @TableField("last_active_time")
-    private LocalDateTime lastActiveTime;
-
+    
     /**
      * 加入房间时间
      */
@@ -381,16 +376,7 @@ public class Player {
         return isOnline() && isPrepared() && isInRoom();
     }
 
-    /**
-     * 检查玩家是否超时（超过5分钟未活跃）
-     */
-    public boolean isTimeout() {
-        if (lastActiveTime == null) {
-            return true;
-        }
-        return lastActiveTime.isBefore(LocalDateTime.now().minusMinutes(5));
-    }
-
+    
     // ==================== 状态变更方法 ====================
 
     /**
@@ -404,7 +390,6 @@ public class Player {
         this.isReady = false;
         this.isOwner = false;
         this.seatNumber = -1;
-        this.updateLastActiveTime();
     }
 
     /**
@@ -415,7 +400,6 @@ public class Player {
         this.playerStatus = PlayerStatus.IN_ROOM;
         this.isReady = false;
         this.joinTime = LocalDateTime.now();
-        this.updateLastActiveTime();
     }
 
     /**
@@ -428,7 +412,6 @@ public class Player {
         this.isReady = false;
         this.isOwner = false;
         this.seatNumber = -1;
-        this.updateLastActiveTime();
     }
 
     /**
@@ -438,7 +421,6 @@ public class Player {
         if (isInRoom()) {
             this.playerStatus = PlayerStatus.READY;
             this.isReady = true;
-            this.updateLastActiveTime();
         }
     }
 
@@ -449,7 +431,6 @@ public class Player {
         if (isInRoom()) {
             this.playerStatus = PlayerStatus.IN_ROOM;
             this.isReady = false;
-            this.updateLastActiveTime();
         }
     }
 
@@ -470,22 +451,14 @@ public class Player {
             this.playerStatus = PlayerStatus.ONLINE;
             this.locationType = LocationType.LOBBY;
         }
-        this.updateLastActiveTime();
     }
 
-    /**
-     * 更新最后活跃时间
-     */
-    public void updateLastActiveTime() {
-        this.lastActiveTime = LocalDateTime.now();
-    }
-
+    
     /**
      * 分配座位
      */
     public void assignSeat(int seatNumber) {
         this.seatNumber = seatNumber;
-        this.updateLastActiveTime();
     }
 
     /**
@@ -493,7 +466,6 @@ public class Player {
      */
     public void setAsOwner(boolean isOwner) {
         this.isOwner = isOwner;
-        this.updateLastActiveTime();
     }
 
     /**

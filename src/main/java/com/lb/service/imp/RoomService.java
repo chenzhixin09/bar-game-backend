@@ -20,7 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.socket.WebSocketSession;
+import com.lb.net.ConnectionContext;
 
 import java.util.List;
 import java.util.Map;
@@ -180,15 +180,14 @@ public class RoomService {
         return response;
     }
 
-    public WebSocketMsg<RoomVO> joinRoom(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<RoomVO> joinRoom(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
-            // 1. 从WebSocketSession获取用户ID
-            Player currentPlayer = connectionManager.getPlayerByConnectionId(session.getId());
-            if (currentPlayer == null) {
+            // 1. 从ConnectionContext获取用户ID
+            Long userId = connectionContext.getUserId();
+            if (userId == null) {
                 return WebSocketMsg.error(msg.getRequestId(), ModuleType.ROOM, CmdType.ROOM_JOIN,
                                        401, "用户未认证或连接无效");
             }
-            Long userId = currentPlayer.getUserId();
 
             // 2. 解析请求数据
             JoinRoomRequest request;
@@ -264,16 +263,16 @@ public class RoomService {
         }
     }
 
-    public WebSocketMsg<RoomVO> leaveRoom(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<RoomVO> leaveRoom(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
-            // 1. 从WebSocketSession获取用户ID
-            log.info("清理房间中");
-            Player currentPlayer = connectionManager.getPlayerByConnectionId(session.getId());
-            if (currentPlayer == null) {
+            // 1. 从ConnectionContext获取用户ID
+            log.info("清理房间中, connectionId={}", connectionContext.getId());
+            Long userId = connectionContext.getUserId();
+            if (userId == null) {
                 return WebSocketMsg.error(msg.getRequestId(), ModuleType.ROOM, CmdType.ROOM_LEAVE,
                                        401, "用户未认证或连接无效");
             }
-            Long userId = currentPlayer.getUserId();
+            Player currentPlayer = connectionManager.getPlayerByUserId(userId);
 
             // 2. 获取用户当前房间信息，用于后续广播
             Room currentRoom = roomManager.getPlayerRoom(userId);
@@ -326,18 +325,17 @@ public class RoomService {
     /**
      * 处理WebRTC连接请求
      * @param msg WebSocket消息
-     * @param session WebSocket会话
+     * @param connectionContext 连接上下文
      * @return 响应消息
      */
-    public WebSocketMsg<?> handleWebRTCOffer(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<?> handleWebRTCOffer(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
-            // 1. 从WebSocketSession获取发送方用户ID
-            Player currentPlayer = connectionManager.getPlayerByConnectionId(session.getId());
-            if (currentPlayer == null) {
+            // 1. 从ConnectionContext获取发送方用户ID
+            Long fromUserId = connectionContext.getUserId();
+            if (fromUserId == null) {
                 return WebSocketMsg.error(msg.getRequestId(), ModuleType.ROOM, CmdType.WEBRTC_OFFER,
                                        401, "用户未认证或连接无效");
             }
-            Long fromUserId = currentPlayer.getUserId();
 
             // 2. 解析WebRTC消息数据 - 由于泛型擦除，需要手动处理Map
             WebRTCMsgData<WebRTCOffer> webRTCData;
@@ -438,18 +436,17 @@ public class RoomService {
     /**
      * 处理WebRTC连接响应
      * @param msg WebSocket消息
-     * @param session WebSocket会话
+     * @param connectionContext 连接上下文
      * @return 响应消息
      */
-    public WebSocketMsg<?> handleWebRTCAnswer(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<?> handleWebRTCAnswer(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
-            // 1. 从WebSocketSession获取发送方用户ID
-            Player currentPlayer = connectionManager.getPlayerByConnectionId(session.getId());
-            if (currentPlayer == null) {
+            // 1. 从ConnectionContext获取发送方用户ID
+            Long fromUserId = connectionContext.getUserId();
+            if (fromUserId == null) {
                 return WebSocketMsg.error(msg.getRequestId(), ModuleType.ROOM, CmdType.WEBRTC_ANSWER,
                                        401, "用户未认证或连接无效");
             }
-            Long fromUserId = currentPlayer.getUserId();
 
             // 2. 解析WebRTC消息数据 - 由于泛型擦除，需要手动处理Map
             WebRTCMsgData<WebRTCAnswer> webRTCData;
@@ -544,18 +541,17 @@ public class RoomService {
     /**
      * 处理WebRTC ICE候选信息
      * @param msg WebSocket消息
-     * @param session WebSocket会话
+     * @param connectionContext 连接上下文
      * @return 响应消息
      */
-    public WebSocketMsg<?> handleWebRTCIceCandidate(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<?> handleWebRTCIceCandidate(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
-            // 1. 从WebSocketSession获取发送方用户ID
-            Player currentPlayer = connectionManager.getPlayerByConnectionId(session.getId());
-            if (currentPlayer == null) {
+            // 1. 从ConnectionContext获取发送方用户ID
+            Long fromUserId = connectionContext.getUserId();
+            if (fromUserId == null) {
                 return WebSocketMsg.error(msg.getRequestId(), ModuleType.ROOM, CmdType.WEBRTC_ICE_CANDIDATE,
                                        401, "用户未认证或连接无效");
             }
-            Long fromUserId = currentPlayer.getUserId();
 
             // 2. 解析WebRTC消息数据 - 由于泛型擦除，需要手动处理Map
             WebRTCMsgData<WebRTCIceCandidate> webRTCData;
@@ -652,19 +648,18 @@ public class RoomService {
     /**
      * 处理玩家准备操作
      * @param msg WebSocket消息
-     * @param session WebSocket会话
+     * @param connectionContext 连接上下文
      * @return 响应消息
      */
-    public WebSocketMsg<?> playerPrepare(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<?> playerPrepare(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
-            // 1. 从WebSocketSession获取用户信息
-            Player currentPlayer = connectionManager.getPlayerByConnectionId(session.getId());
-            if (currentPlayer == null) {
+            // 1. 从ConnectionContext获取用户信息
+            Long userId = connectionContext.getUserId();
+            if (userId == null) {
                 return WebSocketMsg.error(msg.getRequestId(), ModuleType.ROOM, CmdType.PLAYER_PREPARE,
                                        401, "用户未认证或连接无效");
             }
-            Long userId = currentPlayer.getUserId();
-
+            Player currentPlayer = connectionManager.getPlayerByUserId(userId);
             // 2. 检查用户是否在房间中
             Room currentRoom = roomManager.getPlayerRoom(userId);
             if (currentRoom == null) {
@@ -690,19 +685,18 @@ public class RoomService {
     /**
      * 处理玩家取消准备操作
      * @param msg WebSocket消息
-     * @param session WebSocket会话
+     * @param connectionContext 连接上下文
      * @return 响应消息
      */
-    public WebSocketMsg<?> playerCancelPrepare(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<?> playerCancelPrepare(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
-            // 1. 从WebSocketSession获取用户信息
-            Player currentPlayer = connectionManager.getPlayerByConnectionId(session.getId());
-            if (currentPlayer == null) {
+            // 1. 从ConnectionContext获取用户信息
+            Long userId = connectionContext.getUserId();
+            if (userId == null) {
                 return WebSocketMsg.error(msg.getRequestId(), ModuleType.ROOM, CmdType.PLAYER_CANCEL_PREPARE,
                                        401, "用户未认证或连接无效");
             }
-            Long userId = currentPlayer.getUserId();
-
+            Player currentPlayer = connectionManager.getPlayerByUserId(userId);
             // 2. 检查用户是否在房间中
             Room currentRoom = roomManager.getPlayerRoom(userId);
             if (currentRoom == null) {

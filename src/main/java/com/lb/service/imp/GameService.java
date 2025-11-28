@@ -1,7 +1,6 @@
 package com.lb.service.imp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.lb.entity.Player;
 import com.lb.entity.Room;
 import com.lb.entity.game.*;
 import com.lb.exp.CardException;
@@ -19,10 +18,10 @@ import com.lb.message.vo.game.GameOverVO;
 import com.lb.message.vo.game.PlayerSeatsVO;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
+import com.lb.net.ConnectionContext;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
-import org.springframework.web.socket.WebSocketSession;
 
 import java.util.List;
 
@@ -96,10 +95,10 @@ public class GameService {
     /**
      * 开始游戏
      * @param msg WebSocket消息
-     * @param session WebSocket会话
+     * @param connectionContext 连接上下文
      * @return 响应消息
      */
-    public WebSocketMsg<?> startGame(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<?> startGame(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
             // 解析请求数据
             StartGameRequest request = objectMapper.convertValue(msg.getData(), StartGameRequest.class);
@@ -115,13 +114,12 @@ public class GameService {
 
             Long roomId = request.getRoomId();
 
-            // 从连接中获取用户信息
-            Player currentPlayer = connectionManager.getPlayerByConnectionId(session.getId());
-            if (currentPlayer == null) {
+            // 从连接上下文中获取用户信息
+            Long userId = connectionContext.getUserId();
+            if (userId == null) {
                 return WebSocketMsg.error(msg.getRequestId(), ModuleType.GAME, CmdType.START_GAME,
                         401, "用户未认证或连接无效");
             }
-            Long userId = currentPlayer.getUserId();
 
             Room currentRoom = roomManager.getRoomInfo(roomId);
 
@@ -284,10 +282,10 @@ public class GameService {
     /**
      * 玩家出牌
      * @param msg WebSocket消息
-     * @param session WebSocket会话
+     * @param connectionContext 连接上下文
      * @return 响应消息
      */
-    public WebSocketMsg<?> playCards(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<?> playCards(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
             // 解析请求数据
             PlayCardsRequest request = objectMapper.convertValue(msg.getData(), PlayCardsRequest.class);
@@ -302,9 +300,8 @@ public class GameService {
             }
 
             // 获取当前玩家ID
-            String connectionId = session.getId();
-            Player player = connectionManager.getPlayerByConnectionId(connectionId);
-            if (player == null) {
+            Long playerId = connectionContext.getUserId();
+            if (playerId == null) {
                 return WebSocketMsg.error(
                         msg.getRequestId(),
                         ModuleType.GAME,
@@ -313,8 +310,6 @@ public class GameService {
                         "用户未登录或连接异常"
                 );
             }
-
-            Long playerId = player.getUserId();
             Long gameId = request.getGameId();
 
             // 获取游戏对象
@@ -432,10 +427,10 @@ public class GameService {
     /**
      * 玩家质疑
      * @param msg WebSocket消息
-     * @param session WebSocket会话
+     * @param connectionContext 连接上下文
      * @return 响应消息
      */
-    public WebSocketMsg<?> challenge(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<?> challenge(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
             // 解析请求数据
             ChallengeRequest request = objectMapper.convertValue(msg.getData(), ChallengeRequest.class);
@@ -450,9 +445,8 @@ public class GameService {
             }
 
             // 获取当前玩家ID
-            String connectionId = session.getId();
-            Player player = connectionManager.getPlayerByConnectionId(connectionId);
-            if (player == null) {
+            Long playerId = connectionContext.getUserId();
+            if (playerId == null) {
                 return WebSocketMsg.error(
                         msg.getRequestId(),
                         ModuleType.GAME,
@@ -461,8 +455,6 @@ public class GameService {
                         "用户未登录或连接异常"
                 );
             }
-
-            Long playerId = player.getUserId();
             Long gameId = request.getGameId();
 
             // 获取游戏对象

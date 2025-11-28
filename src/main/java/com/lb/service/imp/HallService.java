@@ -6,10 +6,10 @@ import com.lb.message.WebSocketMsg;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
 import com.lb.manager.ConnectionManager;
+import com.lb.net.ConnectionContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.web.socket.WebSocketSession;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -24,11 +24,11 @@ public class HallService {
     /**
      * 返回向用户返回当前玩家列表
      *
-     * @param msg
-     * @param session
-     * @return
+     * @param msg WebSocket消息对象
+     * @param connectionContext 连接上下文，封装了WebSocket连接的所有必要信息
+     * @return WebSocketMsg<?> 响应消息
      */
-    public WebSocketMsg<?> onlineList(WebSocketMsg<?> msg, WebSocketSession session) {
+    public WebSocketMsg<?> onlineList(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
         try {
             // 获取所有在线玩家
             List<Player> onlinePlayers = connectionManager.getAllOnlinePlayers();

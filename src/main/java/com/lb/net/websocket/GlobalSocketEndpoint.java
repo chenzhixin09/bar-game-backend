@@ -1,4 +1,4 @@
-package com.lb.websocket;
+package com.lb.net.websocket;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lb.dispatcher.Dispatcher;
@@ -6,7 +6,8 @@ import com.lb.entity.UserEntity;
 import com.lb.entity.Player;
 import com.lb.manager.ConnectionManager;
 import com.lb.mapper.UserMapper;
-import com.lb.message.vo.hall.OnlineListResponse;
+import com.lb.net.ConnectionContext;
+import com.lb.net.websocket.context.SpringWebSocketConnectionContext;
 import com.lb.message.WebSocketMsg;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
@@ -24,9 +25,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 /**
  * 游戏WebSocket端点
@@ -102,24 +101,24 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
                 return;
             }
 
-            // 3. 使用ConnectionManager管理连接
+            // 3. 创建ConnectionContext并使用ConnectionManager管理连接
             String connectionId = session.getId();
-            connectionManager.addConnection(connectionId, session, player);//无论是重连还是新建连接都是
+            ConnectionContext connectionContext = new SpringWebSocketConnectionContext(session);
+            connectionManager.addConnection(connectionId, connectionContext, player);
 
             // 4. 向当前连接发送欢迎消息
-            sendWelcomeMessage(session, user);
+            sendWelcomeMessage(connectionContext, user);
 
             // 5. 广播所有在线用户信息给所有连接的客户端
-            broadcastAllOnlineUsers();
+            connectionManager.broadcastAllOnlineUsers();
 
             log.info("WebSocket连接成功建立并管理: userId={}, connectionId={}", userId, connectionId);
 
         } catch (Exception e) {
             log.error("处理WebSocket连接时发生异常: userId={}, error={}", userId, e.getMessage(), e);
             try {
-                sendErrorMessage(session, "连接处理异常: " + e.getMessage());
                 session.close(CloseStatus.SERVER_ERROR.withReason("连接处理异常"));
-            } catch (IOException ioException) {
+            } catch (Exception ioException) {
                 log.error("关闭异常连接时出错: {}", ioException.getMessage());
             }
         }
@@ -137,16 +136,28 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
         try {
             String connectionId = session.getId();
 
-            // 移除连接，但用户状态保留在UserStateManager中
-            roomService.leaveRoom(WebSocketMsg.response("null",ModuleType.ROOM,CmdType.ROOM_LEAVE,null),session);
+            // 获取ConnectionContext用于leaveRoom调用
+            ConnectionContext connectionContext = connectionManager.getConnection(connectionId);
             Long disconnectedUserId = connectionManager.removeConnection(connectionId);
+
+            // 如果找到ConnectionContext，调用leaveRoom处理玩家离开房间
+            if (connectionContext != null && disconnectedUserId != null) {
+                try {
+                    roomService.leaveRoom(
+                        WebSocketMsg.response("disconnect", ModuleType.ROOM, CmdType.ROOM_LEAVE, null),
+                        connectionContext
+                    );
+                } catch (Exception e) {
+                    log.error("处理玩家离开房间时发生异常: userId={}, error={}", disconnectedUserId, e.getMessage(), e);
+                }
+            }
 
             if (disconnectedUserId != null) {
                 log.info("玩家断线: userId={}, 状态保留", disconnectedUserId);
             }
 
             // 广播更新后的在线用户列表
-            broadcastAllOnlineUsers();
+            connectionManager.broadcastAllOnlineUsers();
 
         } catch (Exception e) {
             log.error("处理WebSocket连接关闭时发生异常: userId={}, error={}", userId, e.getMessage(), e);
@@ -163,11 +174,6 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
         log.debug("收到WebSocket消息: userId={}, message={}", userId, messageContent);
 
         try {
-            // 更新玩家心跳时间
-            if (userId != null) {
-                connectionManager.updatePlayerHeartbeat(userId);
-            }
-
             // 解析消息类型并处理
             WebSocketMsg<?> msg;
             try {
@@ -179,7 +185,15 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
                 return;
             }
 
-            WebSocketMsg<?> res = dispatcher.dispatch(msg, session);
+            // 将WebSocketSession包装为ConnectionContext
+            ConnectionContext connectionContext = connectionManager.getConnection(session.getId());
+            if (connectionContext == null) {
+                log.warn("无法找到ConnectionContext，可能连接已断开: sessionId={}", session.getId());
+                sendErrorMessage(session, "连接状态异常，请重新连接");
+                return;
+            }
+
+            WebSocketMsg<?> res = dispatcher.dispatch(msg, connectionContext);
             if(res != null) {
                 sendMessage(session, res);
             }
@@ -210,7 +224,7 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
             connectionManager.removeConnection(connectionId);
 
             // 广播更新后的在线用户列表
-            broadcastAllOnlineUsers();
+            connectionManager.broadcastAllOnlineUsers();
 
         } catch (Exception e) {
             log.error("处理WebSocket错误时发生异常: userId={}, error={}", userId, e.getMessage(), e);
@@ -314,7 +328,6 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
 
                 // 设置为在线状态，但保留其他状态（房间、游戏等）
                 player.setOnline();
-                player.updateLastActiveTime();
             }
 
             return player;
@@ -327,7 +340,7 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
     /**
      * 发送欢迎消息给新连接的客户端
      */
-    private void sendWelcomeMessage(WebSocketSession session, UserEntity user) throws IOException {
+    private void sendWelcomeMessage(ConnectionContext connectionContext, UserEntity user) {
         Map<String, Object> welcomeMessage = new HashMap<>();
         welcomeMessage.put("type", "welcome");
         welcomeMessage.put("message", "欢迎连接到游戏服务器！");
@@ -338,55 +351,10 @@ public class GlobalSocketEndpoint extends TextWebSocketHandler {
             "timestamp", LocalDateTime.now().toString()
         ));
 
-        sendMessage(session, welcomeMessage);
+        connectionContext.sendJsonMessage(welcomeMessage);
     }
 
-    /**
-     * 广播所有在线用户名
-     */
-    private void broadcastAllOnlineUsers() {
-        try {
-            // 获取所有在线玩家
-            List<Player> onlinePlayers = connectionManager.getAllOnlinePlayers();
-
-            // 构建在线用户数据
-            List<OnlineListResponse.OnlineUserVO> onlineUserData = onlinePlayers.stream()
-                .filter(player -> player.getUsername() != null && !player.getUsername().trim().isEmpty())
-                .map(player -> {
-                    OnlineListResponse.OnlineUserVO userInfo = new OnlineListResponse.OnlineUserVO();
-                    userInfo.setUserId(player.getUserId());
-                    userInfo.setUsername(player.getUsername());
-                    userInfo.setStatus(player.getStatusDescription());
-                    userInfo.setLocation(player.getLocationDescription());
-                    userInfo.setNickName(player.getNickName());
-                    return userInfo;
-                })
-                .collect(Collectors.toList());
-
-            // 构建业务数据体
-            OnlineListResponse data = new OnlineListResponse();
-            data.setOnlineCount(onlineUserData.size());
-            data.setOnlineUsers(onlineUserData);
-
-            // 使用 WebSocketMsg 构建广播消息
-            WebSocketMsg<OnlineListResponse> broadcastMessage = WebSocketMsg.push(
-                ModuleType.HALL,
-                CmdType.ONLINE_LIST,
-                data
-            );
-
-            // 使用ConnectionManager的broadcastToAll方法发送给所有连接的客户端
-            String messageJson = objectMapper.writeValueAsString(broadcastMessage);
-            int successCount = connectionManager.broadcastToAll(messageJson);
-
-            log.info("广播在线用户名列表完成: 在线人数={}, 成功发送数量={}",
-                    onlineUserData.size(), successCount);
-
-        } catch (Exception e) {
-            log.error("广播在线用户名列表时发生异常: error={}", e.getMessage(), e);
-        }
-    }
-
+    
     /**
      * 发送消息给指定会话
      */

@@ -86,7 +86,6 @@ public class UserStateManager {
         Player player = userStates.get(userId);
         if (player != null) {
             player.setOnline();
-            player.updateLastActiveTime();
             log.info("用户上线: userId={}, connectionId={}", userId, connectionId);
         }
     }
@@ -215,21 +214,7 @@ public class UserStateManager {
 
     // ==================== 批量操作方法 ====================
 
-    /**
-     * 批量检查用户超时
-     *
-     * @param timeoutMinutes 超时分钟数
-     * @return 超时的用户ID列表
-     */
-    public List<Long> findTimeoutUsers(int timeoutMinutes) {
-        LocalDateTime cutoff = LocalDateTime.now().minusMinutes(timeoutMinutes);
 
-        return userStates.values().stream()
-                .filter(player -> player.getLastActiveTime() != null)
-                .filter(player -> player.getLastActiveTime().isBefore(cutoff))
-                .map(Player::getUserId)
-                .collect(Collectors.toList());
-    }
 
     /**
      * 清理所有用户状态（应用关闭时调用）
@@ -262,7 +247,6 @@ public class UserStateManager {
             info.put("status", player.getStatusDescription());
             info.put("location", player.getLocationDescription());
             info.put("isOnline", player.isOnline());
-            info.put("lastActiveTime", player.getLastActiveTime());
             info.put("roomId", player.getRoomId());
             info.put("sessionId", player.getSessionId());
         }

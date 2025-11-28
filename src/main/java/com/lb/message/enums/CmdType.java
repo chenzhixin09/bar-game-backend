@@ -10,6 +10,7 @@ public enum CmdType {
     USER_ONLINE_PUSH("用户上线推送"),
     USER_OFFLINE_PUSH("用户下线推送"),
 
+
     // --------------- 房间模块 ---------------
 
     ROOM_JOIN("加入房间"),
@@ -28,6 +29,8 @@ public enum CmdType {
     WEBRTC_ANSWER("WebRTC连接响应"),
     WEBRTC_ICE_CANDIDATE("WebRTC ICE候选信息"),
 
+    // --------------- 系统模块 ---------------
+    HEARTBEAT("心跳检测"),
 
     // --------------- 游戏模块 ---------------
     // 请求型（前端→后端：动作命名，无后缀）
