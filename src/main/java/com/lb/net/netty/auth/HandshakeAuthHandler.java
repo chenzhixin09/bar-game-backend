@@ -1,6 +1,8 @@
 package com.lb.net.netty.auth;
 
 import com.lb.Auth.JwtHelper;
+import com.lb.entity.UserEntity;
+import com.lb.mapper.UserMapper;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
@@ -26,14 +28,16 @@ import java.util.Date;
 public class HandshakeAuthHandler extends ChannelInboundHandlerAdapter {
 
     private final JwtHelper jwtHelper;
+    private final UserMapper userMapper;
 
     // Channel属性键
     public static final AttributeKey<Long> USER_ID_ATTR = AttributeKey.valueOf("userId");
     public static final AttributeKey<String> USERNAME_ATTR = AttributeKey.valueOf("username");
 
 
-    public HandshakeAuthHandler(JwtHelper jwtHelper) {
+    public HandshakeAuthHandler(JwtHelper jwtHelper, UserMapper userMapper) {
         this.jwtHelper = jwtHelper;
+        this.userMapper = userMapper;
     }
 
     @Override
@@ -61,8 +65,6 @@ public class HandshakeAuthHandler extends ChannelInboundHandlerAdapter {
             log.info("WebSocket握手认证成功: userId={}, username={}, channel={}",
                     authResult.getUserId(), authResult.getUsername(), ctx.channel().id().asShortText());
 
-            // 移除自己（握手完成，不再需要认证处理器）
-            ctx.pipeline().remove(this);
         } else {
             log.debug("非HTTP请求，跳过认证: {}", msg.getClass().getSimpleName());
         }
@@ -151,12 +153,13 @@ public class HandshakeAuthHandler extends ChannelInboundHandlerAdapter {
                     return null;
                 }
 
-                // 4. 从用户名提取用户ID（简化实现，实际应该查询数据库）
-                Long userId = extractUserIdFromUsername(username);
-                if (userId == null) {
-                    log.warn("无法从用户名提取用户ID: username={}", username);
+                // 4. 根据用户名查询用户信息
+                UserEntity user = userMapper.findByEmail(username);
+                if (user == null) {
+                    log.warn("WebSocket握手失败：用户不存在，用户名: {}", username);
                     return null;
                 }
+                Long userId = user.getId();
 
                 return new AuthResult(userId, username);
 
@@ -180,26 +183,7 @@ public class HandshakeAuthHandler extends ChannelInboundHandlerAdapter {
         }
     }
 
-    /**
-     * 从用户名提取用户ID
-     */
-    private static Long extractUserIdFromUsername(String username) {
-        try {
-            // 简化实现：如果用户名是数字格式，直接转换
-            if (username.matches("\\d+")) {
-                return Long.parseLong(username);
-            }
-
-            // 如果不是纯数字，返回一个默认值或查询数据库
-            log.warn("用户名不是纯数字格式，使用临时用户ID: username={}", username);
-            return 1L;
-
-        } catch (NumberFormatException e) {
-            log.error("解析用户ID失败: username={}", username, e);
-            return null;
-        }
-    }
-
+  
     /**
      * 发送认证失败响应
      */

@@ -3,6 +3,7 @@ package com.lb.net.netty;
 import com.lb.Auth.JwtHelper;
 import com.lb.net.netty.handler.NettyWebSocketServerHandler;
 import com.lb.net.netty.auth.HandshakeAuthHandler;
+import com.lb.mapper.UserMapper;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.*;
 import io.netty.channel.nio.NioEventLoopGroup;
@@ -56,6 +57,9 @@ public class NettyWebSocketServer {
     @Autowired
     private NettyWebSocketServerHandler webSocketServerHandler;
 
+    @Autowired
+    private UserMapper userMapper;
+
     /**
      * 启动Netty WebSocket服务器
      */
@@ -84,7 +88,7 @@ public class NettyWebSocketServer {
                             pipeline.addLast(new HttpObjectAggregator(65536));
 
                             // 握手认证处理器（只在握手阶段执行，完成后自动移除）
-                            pipeline.addLast(new HandshakeAuthHandler(jwtHelper));
+                            pipeline.addLast(new HandshakeAuthHandler(jwtHelper, userMapper));
 
                             // 心跳检测：读空闲90秒，写空闲90秒，读写空闲120秒
                             pipeline.addLast(new IdleStateHandler(60*5, 0, 10, TimeUnit.SECONDS));

@@ -17,6 +17,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.ChannelHandler.Sharable;
 import io.netty.handler.codec.http.websocketx.*;
+import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler.HandshakeComplete;
 import io.netty.handler.timeout.IdleState;
 import io.netty.handler.timeout.IdleStateEvent;
 import lombok.extern.slf4j.Slf4j;
@@ -69,58 +70,7 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
         this.dispatcher = dispatcher;
     }
 
-    /**
-     * 通道激活时调用 - 连接建立
-     */
-    @Override
-    public void channelActive(ChannelHandlerContext ctx) throws Exception {
-        String channelId = ctx.channel().id().asShortText();
-        String remoteAddress = getRemoteAddress(ctx);
-        log.info("WebSocket连接建立: channelId={}, remoteAddress={}", channelId, remoteAddress);
-
-        // 从HandshakeAuthHandler设置的Channel属性中获取用户信息
-        Long userId = ctx.channel().attr(HandshakeAuthHandler.USER_ID_ATTR).get();
-        String username = ctx.channel().attr(HandshakeAuthHandler.USERNAME_ATTR).get();
-
-        if (userId == null) {
-            log.warn("无法获取用户ID，可能认证未通过: channelId={}", channelId);
-            ctx.close();
-            return;
-        }
-
-        // 验证用户有效性
-        UserEntity user = validateUser(userId);
-        if (user == null) {
-            log.warn("无效的用户ID: userId={}, channelId={}", userId, channelId);
-            sendErrorResponse(ctx, "无效的用户ID");
-            ctx.close();
-            return;
-        }
-
-        // 创建或更新Player对象
-        Player player = createOrUpdatePlayer(userId, user);
-        if (player == null) {
-            log.error("创建Player对象失败: userId={}, channelId={}", userId, channelId);
-            sendErrorResponse(ctx, "创建玩家对象失败");
-            ctx.close();
-            return;
-        }
-
-        // 创建ConnectionContext并管理连接
-        ConnectionContext connectionContext = new NettyConnectionContext(ctx.channel());
-        connectionContext.setUserId(userId);
-        connectionManager.addConnection(channelId, connectionContext, player);
-
-        // 发送欢迎消息
-        sendWelcomeMessage(connectionContext, user);
-
-        // 广播在线用户列表
-        connectionManager.broadcastAllOnlineUsers();
-
-        log.info("WebSocket连接成功建立: userId={}, username={}, channelId={}", userId, username, channelId);
-        super.channelActive(ctx);
-    }
-
+    
     /**
      * 通道非激活时调用 - 连接关闭
      */
@@ -182,11 +132,14 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
     }
 
     /**
-     * 用户事件触发（如心跳检测）
+     * 用户事件触发（如心跳检测、握手完成）
      */
     @Override
     public void userEventTriggered(ChannelHandlerContext ctx, Object evt) throws Exception {
-        if (evt instanceof IdleStateEvent event) {
+        if (evt instanceof HandshakeComplete) {
+            // WebSocket握手完成，执行用户连接逻辑
+            handleHandshakeComplete(ctx);
+        } else if (evt instanceof IdleStateEvent event) {
             String channelId = ctx.channel().id().asShortText();
             Long userId = ctx.channel().attr(HandshakeAuthHandler.USER_ID_ATTR).get();
 
@@ -208,6 +161,56 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
     }
 
     // ==================== 私有辅助方法 ====================
+
+    /**
+     * 处理WebSocket握手完成事件
+     */
+    private void handleHandshakeComplete(ChannelHandlerContext ctx) {
+        String channelId = ctx.channel().id().asShortText();
+        String remoteAddress = getRemoteAddress(ctx);
+        log.info("WebSocket握手完成: channelId={}, remoteAddress={}", channelId, remoteAddress);
+
+        // 从HandshakeAuthHandler设置的Channel属性中获取用户信息
+        Long userId = ctx.channel().attr(HandshakeAuthHandler.USER_ID_ATTR).get();
+        String username = ctx.channel().attr(HandshakeAuthHandler.USERNAME_ATTR).get();
+
+        if (userId == null) {
+            log.warn("无法获取用户ID，可能认证未通过: channelId={}", channelId);
+            ctx.close();
+            return;
+        }
+
+        // 验证用户有效性
+        UserEntity user = validateUser(userId);
+        if (user == null) {
+            log.warn("无效的用户ID: userId={}, channelId={}", userId, channelId);
+            sendErrorResponse(ctx, "无效的用户ID");
+            ctx.close();
+            return;
+        }
+
+        // 创建或更新Player对象
+        Player player = createOrUpdatePlayer(userId, user);
+        if (player == null) {
+            log.error("创建Player对象失败: userId={}, channelId={}", userId, channelId);
+            sendErrorResponse(ctx, "创建玩家对象失败");
+            ctx.close();
+            return;
+        }
+
+        // 创建ConnectionContext并管理连接
+        ConnectionContext connectionContext = new NettyConnectionContext(ctx.channel());
+        connectionContext.setUserId(userId);
+        connectionManager.addConnection(channelId, connectionContext, player);
+
+        // 发送欢迎消息
+        sendWelcomeMessage(connectionContext, user);
+
+        // 广播在线用户列表
+        connectionManager.broadcastAllOnlineUsers();
+
+        log.info("WebSocket连接成功建立: userId={}, username={}, channelId={}", userId, username, channelId);
+    }
 
     /**
      * 处理连接断开的通用逻辑
