@@ -65,8 +65,15 @@ public class HandshakeAuthHandler extends ChannelInboundHandlerAdapter {
             log.info("WebSocket握手认证成功: userId={}, username={}, channel={}",
                     authResult.getUserId(), authResult.getUsername(), ctx.channel().id().asShortText());
 
-        } else {
-            log.debug("非HTTP请求，跳过认证: {}", msg.getClass().getSimpleName());
+            // 剥离查询参数，修改URI为纯路径，以便WebSocketServerProtocolHandler正确处理
+            String originalUri = request.uri();
+            int queryIndex = originalUri.indexOf('?');
+            if (queryIndex != -1) {
+                String cleanUri = originalUri.substring(0, queryIndex);
+                request.setUri(cleanUri);
+                log.info("修改URI从 {} 到 {}", originalUri, cleanUri);
+            }
+
         }
 
         // 传递给下一个处理器
