@@ -362,19 +362,7 @@ public class Player {
     }
 
 
-    /**
-     * 检查玩家是否有座位
-     */
-    public boolean hasSeat() {
-        return seatNumber != null && seatNumber > 0;
-    }
 
-    /**
-     * 检查玩家是否可以开始游戏
-     */
-    public boolean canStartGame() {
-        return isOnline() && isPrepared() && isInRoom();
-    }
 
     
     // ==================== 状态变更方法 ====================
@@ -454,12 +442,7 @@ public class Player {
     }
 
     
-    /**
-     * 分配座位
-     */
-    public void assignSeat(int seatNumber) {
-        this.seatNumber = seatNumber;
-    }
+
 
     /**
      * 设置为房主

@@ -108,6 +108,7 @@ public class HandshakeAuthHandler extends ChannelInboundHandlerAdapter {
         try {
             // 1. 从请求URI中获取query参数
             String uri = request.uri();
+            log.info("uri={}", uri);
             String query = null;
 
             // 查找问号分隔符，提取query部分

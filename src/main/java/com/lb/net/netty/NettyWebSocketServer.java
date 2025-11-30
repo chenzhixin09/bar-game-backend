@@ -15,21 +15,22 @@ import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
 import io.netty.handler.logging.LogLevel;
 import io.netty.handler.logging.LoggingHandler;
 import io.netty.handler.timeout.IdleStateHandler;
+import io.netty.handler.ssl.SslContext;
+import io.netty.handler.ssl.SslContextBuilder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import java.io.File;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Netty WebSocket服务器
- * 负责启动和管理Netty WebSocket服务器
- *
- * @author LiarBar
- * @version 1.0
+ * 支持 WSS 的 Netty WebSocket Server
+ * 访问路径示例 wss://domain.com:8090/websocket
  */
 @Slf4j
 @Component
@@ -41,114 +42,80 @@ public class NettyWebSocketServer {
     @Value("${netty.websocket.path:/websocket}")
     private String websocketPath;
 
-    @Value("${netty.websocket.boss-threads:1}")
-    private int bossThreads;
+    // 添加 SSL 证书资源（与你 Spring Boot 配置对应）
+    @Value("classpath:certs/server.crt")
+    private Resource certResource;
 
-    @Value("${netty.websocket.worker-threads:0}")
-    private int workerThreads;
+    @Value("classpath:certs/server.key")
+    private Resource keyResource;
 
     private EventLoopGroup bossGroup;
     private EventLoopGroup workerGroup;
     private Channel serverChannel;
 
-    @Autowired
-    private JwtHelper jwtHelper;
+    @Autowired private JwtHelper jwtHelper;
+    @Autowired private UserMapper userMapper;
+    @Autowired private NettyWebSocketServerHandler webSocketServerHandler;
 
-    @Autowired
-    private NettyWebSocketServerHandler webSocketServerHandler;
-
-    @Autowired
-    private UserMapper userMapper;
-
-    /**
-     * 启动Netty WebSocket服务器
-     */
     @PostConstruct
     public void start() {
-        log.info("正在启动Netty WebSocket服务器，端口: {}, 路径: {}", port, websocketPath);
 
-        // 创建线程组
-        bossGroup = new NioEventLoopGroup(bossThreads);
-        workerGroup = new NioEventLoopGroup(workerThreads);
+        log.info("启动 Netty WebSocketServer {} 监听端口:{} 支持 = WSS", websocketPath, port);
+
+        bossGroup = new NioEventLoopGroup(1);
+        workerGroup = new NioEventLoopGroup();
 
         try {
+            // ------------------ ① 启用 SSL 让 8090 可使用 wss:// ------------------
+            SslContext sslContext = SslContextBuilder
+                    .forServer(certResource.getFile(), keyResource.getFile())
+                    .build();
+            log.info("WSS SSL 证书加载成功 → {}", certResource.getFilename());
+
             ServerBootstrap bootstrap = new ServerBootstrap();
             bootstrap.group(bossGroup, workerGroup)
                     .channel(NioServerSocketChannel.class)
                     .handler(new LoggingHandler(LogLevel.INFO))
                     .childHandler(new ChannelInitializer<SocketChannel>() {
                         @Override
-                        protected void initChannel(SocketChannel ch) throws Exception {
+                        protected void initChannel(SocketChannel ch) {
+
                             ChannelPipeline pipeline = ch.pipeline();
 
-                            // HTTP编解码器
-                            pipeline.addLast(new HttpServerCodec());
+                            // ② 增加 SSL Handler，核心
+                            pipeline.addLast(sslContext.newHandler(ch.alloc()));
 
-                            // HTTP对象聚合器，将多个消息转换为单一的FullHttpRequest
+                            pipeline.addLast(new HttpServerCodec());
                             pipeline.addLast(new HttpObjectAggregator(65536));
 
-                            // 握手认证处理器（只在握手阶段执行，完成后自动移除）
                             pipeline.addLast(new HandshakeAuthHandler(jwtHelper, userMapper));
 
-                            // 心跳检测：读空闲90秒，写空闲90秒，读写空闲120秒
                             pipeline.addLast(new IdleStateHandler(60*5, 0, 10, TimeUnit.SECONDS));
 
-                            // WebSocket协议处理器（处理WebSocket帧转换）
                             pipeline.addLast(new WebSocketServerProtocolHandler(websocketPath, null, true, 65536));
 
-                            // 自定义WebSocket处理器（使用Spring注入的共享实例）
                             pipeline.addLast(webSocketServerHandler);
                         }
                     })
-                    .option(ChannelOption.SO_BACKLOG, 128)
-                    .childOption(ChannelOption.TCP_NODELAY, true)
-                    .childOption(ChannelOption.SO_KEEPALIVE, true)
-                    .childOption(ChannelOption.SO_RCVBUF, 32 * 1024)
-                    .childOption(ChannelOption.SO_SNDBUF, 32 * 1024);
+                    .childOption(ChannelOption.SO_KEEPALIVE,true);
 
-            // 绑定端口并启动服务器
-            ChannelFuture future = bootstrap.bind(port).sync();
-            serverChannel = future.channel();
+            serverChannel = bootstrap.bind(port).sync().channel();
 
-            log.info("Netty WebSocket服务器启动成功！监听端口: {}, WebSocket路径: ws://localhost:{}{}",
-                    port, port, websocketPath);
+            log.info("Netty WebSocket WSS 启动成功 🎉");
+            log.info("连接地址： wss://localhost:{}{}", port, websocketPath);
 
-        } catch (InterruptedException e) {
-            log.error("Netty WebSocket服务器启动被中断", e);
-            Thread.currentThread().interrupt();
         } catch (Exception e) {
-            log.error("Netty WebSocket服务器启动失败", e);
+            log.error("❌ Netty WebSocket 启动失败", e);
             stop();
         }
     }
 
-    /**
-     * 停止Netty WebSocket服务器
-     */
     @PreDestroy
     public void stop() {
-        log.info("正在关闭Netty WebSocket服务器...");
-
-        if (serverChannel != null && serverChannel.isOpen()) {
-            serverChannel.close().awaitUninterruptibly();
-        }
-
-        if (workerGroup != null) {
-            workerGroup.shutdownGracefully();
-        }
-
-        if (bossGroup != null) {
-            bossGroup.shutdownGracefully();
-        }
-
-        log.info("Netty WebSocket服务器已关闭");
-    }
-
-    /**
-     * 获取服务器状态
-     * @return true-服务器运行中，false-服务器已关闭
-     */
-    public boolean isRunning() {
-        return serverChannel != null && serverChannel.isOpen();
+        log.info("正在关闭 Netty WebSocketServer ...");
+        if (serverChannel != null) serverChannel.close();
+        if (workerGroup != null) workerGroup.shutdownGracefully();
+        if (bossGroup != null) bossGroup.shutdownGracefully();
+        log.info("Netty WebSocketServer 已关闭");
     }
 }
