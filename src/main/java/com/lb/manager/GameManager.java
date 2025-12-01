@@ -103,11 +103,6 @@ public class GameManager {
             if (game != null) {
                 // 使用新的removePlayer方法，同时从列表和映射中移除
                 game.removePlayer(playerId);
-
-                // 如果游戏没有玩家了，清理游戏
-                if (game.getPlayers().isEmpty()) {
-                    cleanupGame(gameId);
-                }
             }
 
             // 清理玩家映射
@@ -152,6 +147,10 @@ public class GameManager {
      */
     public boolean isPlayerInGame(long playerId) {
         return playerGameMap.containsKey(playerId);
+    }
+
+    public Long getPlayerGameId(Long playerId) {
+        return playerGameMap.get(playerId);
     }
 
     /**

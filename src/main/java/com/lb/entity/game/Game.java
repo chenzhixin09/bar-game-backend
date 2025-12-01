@@ -90,6 +90,45 @@ public class Game {
     }
 
     /**
+     * 玩家离开游戏处理逻辑
+     * @param playerId 离开游戏的玩家ID
+     * @return true 表示玩家成功离开，false 表示玩家已在死亡状态无需处理
+     */
+    public synchronized boolean leaveGame(long playerId) {
+        GamePlayer leavingPlayer = findPlayer(playerId);
+
+        // 检查是否为死去玩家，如果是死去玩家那么什么都不用做
+        if (!leavingPlayer.isAlive()) {
+            return false;
+        }
+
+        // 如果是活着的玩家，直接判定为该玩家死亡
+        leavingPlayer.setAlive(false);
+
+        checkWin();
+
+        if (status == GameStatus.FINISHED) {
+            // 游戏结束，记录获胜者
+            winner = players.stream().filter(GamePlayer::isAlive).findFirst().orElse(null);
+            return true;
+        }
+
+        // 如果游戏未结束，当前轮次结束，剩余活着的玩家开启下一轮
+        if (currentRound != null) {
+            // 记录当前轮次的输家（离开的玩家）
+            lastRoundLoser = leavingPlayer;
+
+            // 轮次递增
+            roundNumber++;
+
+            // 开启新轮次（只包含存活玩家）
+            startNewRound();
+        }
+
+        return true;
+    }
+
+    /**
      * 移除玩家（玩家离线等场景）
      */
     public GamePlayer removePlayer(long playerId) {

@@ -501,6 +501,24 @@ public class Player {
     }
 
     /**
+     * 玩家离开游戏
+     */
+    public void leaveGame() {
+        // 设置玩家为死亡状态
+        this.isAlive = false;
+        // 更新玩家状态为在线（回到大厅）
+        this.playerStatus = PlayerStatus.ONLINE;
+        this.locationType = LocationType.LOBBY;
+        this.sessionId = null;
+        this.isReady = false;
+        this.isOwner = false;
+        this.seatNumber = -1;
+        // 重置游戏相关字段
+        this.handCards = null;
+        this.actionHistory = null;
+    }
+
+    /**
      * 获取玩家所在的房间ID
      * 通过RoomManager查询，确保数据一致性
      *
@@ -514,4 +532,14 @@ public class Player {
             return null;
         }
     }
+
+    public Long getGameId() {
+        try {
+            return SpringContextHolder.getGameManager().getPlayerGameId(userId);
+        } catch (Exception e) {
+            // 如果SpringContextHolder未初始化，返回null
+            return null;
+        }
+    }
+
 }

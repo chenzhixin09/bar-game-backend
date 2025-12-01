@@ -49,6 +49,9 @@ public class NettyWebSocketServer {
     @Value("classpath:certs/server.key")
     private Resource keyResource;
 
+    @Value("${server.ssl.enabled:false}") // 默认为 false
+    private boolean sslEnabled;
+
     private EventLoopGroup bossGroup;
     private EventLoopGroup workerGroup;
     private Channel serverChannel;
@@ -67,10 +70,20 @@ public class NettyWebSocketServer {
 
         try {
             // ------------------ ① 启用 SSL 让 8090 可使用 wss:// ------------------
-            SslContext sslContext = SslContextBuilder
-                    .forServer(certResource.getFile(), keyResource.getFile())
-                    .build();
-            log.info("WSS SSL 证书加载成功 → {}", certResource.getFilename());
+            final SslContext sslContext;
+
+            // 2. 加一个判断逻辑
+            if (sslEnabled && certResource != null && keyResource != null) {
+                // 如果开关开启，且文件存在，则加载证书
+                sslContext = SslContextBuilder
+                        .forServer(certResource.getFile(), keyResource.getFile())
+                        .build();
+                log.info("【Dev模式】WSS SSL 自签证书加载成功，Netty 将处理加密流量");
+            } else {
+                // 否则不使用 SSL (生产环境走这里)
+                sslContext = null;
+                log.info("【Prod模式】Netty SSL 已禁用 (由 Nginx 代理 SSL 或仅使用 WS)");
+            }
 
             ServerBootstrap bootstrap = new ServerBootstrap();
             bootstrap.group(bossGroup, workerGroup)
@@ -83,7 +96,10 @@ public class NettyWebSocketServer {
                             ChannelPipeline pipeline = ch.pipeline();
 
                             // ② 增加 SSL Handler，核心
-                            pipeline.addLast(sslContext.newHandler(ch.alloc()));
+                            if (sslContext != null) {
+                                // 注意：SSL Handler 必须添加在最前面 (addFirst)
+                                pipeline.addFirst("ssl", sslContext.newHandler(ch.alloc()));
+                            }
 
                             pipeline.addLast(new HttpServerCodec());
                             pipeline.addLast(new HttpObjectAggregator(65536));

@@ -1,21 +1,25 @@
 package com.lb.service.imp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lb.entity.Player;
 import com.lb.entity.Room;
 import com.lb.entity.game.*;
 import com.lb.exp.CardException;
 import com.lb.manager.ConnectionManager;
 import com.lb.manager.GameManager;
 import com.lb.manager.RoomManager;
+import com.lb.manager.UserStateManager;
 import com.lb.message.WebSocketMsg;
 import com.lb.message.dto.game.StartGameRequest;
 import com.lb.message.dto.game.PlayCardsRequest;
 import com.lb.message.dto.game.ChallengeRequest;
+import com.lb.message.dto.game.LeaveGameRequest;
 import com.lb.message.vo.game.StartGameVO;
 import com.lb.message.vo.game.PlayCardsVO;
 import com.lb.message.vo.game.ChallengeResultVO;
 import com.lb.message.vo.game.GameOverVO;
 import com.lb.message.vo.game.PlayerSeatsVO;
+import com.lb.message.vo.game.LeaveGameVO;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
 import com.lb.net.ConnectionContext;
@@ -40,6 +44,9 @@ public class GameService {
 
     @Resource
     private ObjectMapper objectMapper;
+
+    @Resource
+    private UserStateManager userStateManager;
 
     /**
      * 向游戏内所有玩家广播消息
@@ -621,6 +628,194 @@ public class GameService {
                     CmdType.CHALLENGE,
                     500,
                     "质疑异常: " + e.getMessage()
+            );
+        }
+    }
+
+    public WebSocketMsg<?> leaveGame(WebSocketMsg<?> msg, ConnectionContext connectionContext) {
+        try {
+            // 解析请求数据
+            LeaveGameRequest request = objectMapper.convertValue(msg.getData(), LeaveGameRequest.class);
+            if (request == null || request.getGameId() == null) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.LEAVE_GAME,
+                        400,
+                        "游戏ID不能为空"
+                );
+            }
+
+            // 获取当前玩家ID
+            Long playerId = connectionContext.getUserId();
+            if (playerId == null) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.LEAVE_GAME,
+                        400,
+                        "用户未登录或连接异常"
+                );
+            }
+            Long gameId = request.getGameId();
+
+            // 获取游戏对象
+            Game game = gameManager.getGame(gameId);
+            if (game == null) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.LEAVE_GAME,
+                        404,
+                        "游戏不存在"
+                );
+            }
+
+            // 检查游戏状态
+            if (game.getStatus() != com.lb.entity.game.GameStatus.PLAYING) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.LEAVE_GAME,
+                        400,
+                        "游戏未在进行中"
+                );
+            }
+
+            // 检查玩家是否在游戏中
+            if (!game.hasPlayer(playerId)) {
+                return WebSocketMsg.error(
+                        msg.getRequestId(),
+                        ModuleType.GAME,
+                        CmdType.LEAVE_GAME,
+                        400,
+                        "玩家不在此游戏中"
+                );
+            }
+
+            // 记录当前轮次号（在调用leaveGame之前）
+            int currentRoundNumber = game.getRoundNumber();
+
+            // 执行离开游戏逻辑
+            boolean handled = game.leaveGame(playerId);
+            
+            // 更新玩家状态
+            Player player = userStateManager.getUserState(playerId);
+            if (player != null) {
+                player.leaveGame();
+                userStateManager.addOrUpdateUserState(playerId, player);
+            }
+            
+            // 清理玩家状态
+            gameManager.leaveGame(playerId);
+
+            // 广播玩家离开游戏的消息
+            LeaveGameVO leaveGameVO = new LeaveGameVO();
+            leaveGameVO.setGameId(gameId);
+            leaveGameVO.setRoundNumber(currentRoundNumber);
+            leaveGameVO.setLeavePlayerId(playerId);
+
+            WebSocketMsg<LeaveGameVO> leaveResponse = WebSocketMsg.push(
+                    ModuleType.GAME,
+                    CmdType.GAME_LEAVE,
+                    leaveGameVO
+            );
+
+            // 向游戏中所有玩家广播离开消息
+            broadcastToGame(gameId, leaveResponse);
+
+            // 检查游戏是否结束
+            if (game.getStatus() == GameStatus.FINISHED) {
+                // 游戏结束，发送游戏结束通知
+                Long winnerId = game.getWinner() != null ? game.getWinner().getPlayerId() : null;
+                GameOverVO gameOverVO = new GameOverVO();
+                gameOverVO.setGameId(gameId);
+                gameOverVO.setPlayerId(winnerId);
+                gameOverVO.setTotalRounds(game.getRoundNumber());
+
+                WebSocketMsg<GameOverVO> gameOverResponse = WebSocketMsg.push(
+                        ModuleType.GAME,
+                        CmdType.GAME_FINISHED,
+                        gameOverVO
+                );
+
+                broadcastToGame(gameId, gameOverResponse);
+
+                log.info("游戏结束，游戏ID: {}, 获胜者: {}, 总轮数: {}",
+                        gameId, winnerId, game.getRoundNumber());
+
+                //清理游戏状态
+                game.endGame();
+                gameManager.cleanupGame(gameId);
+            } else {
+                // 游戏继续，为下一轮创建个性化数据并分别发送给玩家
+                List<GamePlayer> currentGamePlayers = game.getPlayers();
+                int successCount = 0;
+
+                for (GamePlayer gamePlayer : currentGamePlayers) {
+                    try {
+                        // 创建只包含当前玩家信息的StartGameVO用于新一轮
+                        StartGameVO nextRoundVO = new StartGameVO();
+                        nextRoundVO.setGameId(gameId);
+                        nextRoundVO.setGamePlayers(gamePlayer); // 只设置当前玩家的信息
+                        nextRoundVO.setFirstPlayerId(game.getCurrentRound().getCurrentPlayer().getPlayerId());
+                        nextRoundVO.setTargetCardType(game.getCurrentRound().getTargetCardType());
+                        nextRoundVO.setRoundNumber(game.getCurrentRound().getRoundNumber());
+
+                        // 创建给当前玩家的消息
+                        WebSocketMsg<StartGameVO> nextRoundMsg = WebSocketMsg.push(
+                                ModuleType.GAME,
+                                CmdType.NEW_ROUND,
+                                nextRoundVO
+                        );
+
+                        // 只向当前玩家发送消息
+                        String jsonMessage = objectMapper.writeValueAsString(nextRoundMsg);
+                        boolean success = connectionManager.sendMessageToUser(gamePlayer.getPlayerId(), jsonMessage);
+
+                        if (success) {
+                            successCount++;
+                            log.debug("成功向玩家发送新一轮消息：playerId={}, gameId={}, roundNumber={}",
+                                    gamePlayer.getPlayerId(), gameId, game.getCurrentRound().getRoundNumber());
+                        } else {
+                            log.warn("向玩家发送新一轮消息失败：playerId={}, gameId={}",
+                                    gamePlayer.getPlayerId(), gameId);
+                        }
+                    } catch (Exception e) {
+                        log.error("为玩家创建新一轮消息失败：playerId={}, error={}",
+                                gamePlayer.getPlayerId(), e.getMessage(), e);
+                    }
+                }
+
+                log.info("新一轮个性化广播完成，成功发送消息数: {}, 目标玩家数: {}",
+                        successCount, currentGamePlayers.size());
+            }
+
+            // 返回离开游戏成功的响应
+            return WebSocketMsg.response(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.LEAVE_GAME,
+                    "离开游戏成功"
+            );
+
+        } catch (IllegalArgumentException e) {
+            log.warn("玩家离开游戏失败，参数错误: {}", e.getMessage());
+            return WebSocketMsg.error(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.LEAVE_GAME,
+                    400,
+                    "离开游戏失败: " + e.getMessage()
+            );
+        } catch (Exception e) {
+            log.error("玩家离开游戏异常: ", e);
+            return WebSocketMsg.error(
+                    msg.getRequestId(),
+                    ModuleType.GAME,
+                    CmdType.LEAVE_GAME,
+                    500,
+                    "离开游戏异常: " + e.getMessage()
             );
         }
     }

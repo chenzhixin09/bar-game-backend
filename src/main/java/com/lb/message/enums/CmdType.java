@@ -9,6 +9,7 @@ public enum CmdType {
     ONLINE_LIST("请求在线人员列表"),
     USER_ONLINE_PUSH("用户上线推送"),
     USER_OFFLINE_PUSH("用户下线推送"),
+    RECONNECT("重连信息推送"),
 
 
     // --------------- 房间模块 ---------------
@@ -37,12 +38,14 @@ public enum CmdType {
     START_GAME("请求开始游戏"),
     PLAY_CARDS("玩家出牌"),
     CHALLENGE("玩家质疑"),
+    LEAVE_GAME("玩家离开游戏"),
 
     // 推送型（后端→前端：事件命名，添加事件描述）
     GAME_STARTED("游戏开始通知"),
     PLAYER_SEATS("玩家座位信息广播"),
     PLAYER_PLAYED("玩家出牌广播"),
     CHALLENGE_RESULT("质疑结果通知"),
+    GAME_LEAVE("玩家离开游戏广播"),
     NEW_ROUND("新一轮开始通知"),
     GAME_FINISHED("游戏结束通知");
 

@@ -4,14 +4,25 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lb.dispatcher.Dispatcher;
 import com.lb.entity.UserEntity;
 import com.lb.entity.Player;
+import com.lb.entity.Room;
+import com.lb.entity.game.Game;
+import com.lb.entity.game.GamePlayer;
 import com.lb.manager.ConnectionManager;
+import com.lb.manager.GameManager;
+import com.lb.manager.RoomManager;
 import com.lb.mapper.UserMapper;
 import com.lb.net.netty.context.NettyConnectionContext;
 import com.lb.net.netty.auth.HandshakeAuthHandler;
 import com.lb.net.ConnectionContext;
 import com.lb.message.WebSocketMsg;
+import com.lb.message.dto.game.LeaveGameRequest;
 import com.lb.message.enums.CmdType;
 import com.lb.message.enums.ModuleType;
+import com.lb.message.vo.ReconnectionInfo;
+import com.lb.message.vo.hall.OnlineListResponse;
+import com.lb.message.vo.room.RoomVO;
+import com.lb.service.imp.GameService;
+import com.lb.service.imp.HallService;
 import com.lb.service.imp.RoomService;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
@@ -29,6 +40,9 @@ import java.net.InetSocketAddress;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Netty WebSocket服务器处理器
@@ -46,10 +60,17 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
     private  UserMapper userMapper;
     private  ConnectionManager connectionManager;
     private  RoomService roomService;
+    private  GameService gameService;
+    private  GameManager gameManager;
+    private  RoomManager roomManager;
+    private  HallService hallService;
     private  Dispatcher dispatcher;
     private  final ObjectMapper objectMapper = new ObjectMapper();
 
-    
+    // 延迟任务执行器
+    private static final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(10);
+
+
     @Autowired
     public void setUserMapper(UserMapper userMapper) {
         this.userMapper = userMapper;
@@ -66,11 +87,31 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
     }
 
     @Autowired
+    public void setGameService(GameService gameService) {
+        this.gameService = gameService;
+    }
+
+    @Autowired
+    public void setGameManager(GameManager gameManager) {
+        this.gameManager = gameManager;
+    }
+
+    @Autowired
+    public void setRoomManager(RoomManager roomManager) {
+        this.roomManager = roomManager;
+    }
+
+    @Autowired
+    public void setHallService(HallService hallService) {
+        this.hallService = hallService;
+    }
+
+    @Autowired
     public void setDispatcher(Dispatcher dispatcher) {
         this.dispatcher = dispatcher;
     }
 
-    
+
     /**
      * 通道非激活时调用 - 连接关闭
      */
@@ -82,7 +123,11 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
 
         log.info("WebSocket连接关闭: channelId={}, userId={}", channelId, userId);
 
-        handleConnectionDisconnection(channelId, userId, connectionContext);
+        // 执行初步断联逻辑
+        handleTemporaryDisconnection(channelId, userId);
+
+        // 安排延迟任务，30秒后检查用户状态
+        scheduleDelayedDisconnectionCheck(channelId, userId, connectionContext);
 
         super.channelInactive(ctx);
     }
@@ -149,8 +194,11 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
                 // 获取ConnectionContext
                 ConnectionContext connectionContext = connectionManager.getConnection(channelId);
 
-                // 处理连接断开逻辑（移除连接、处理房间离开、广播在线用户）
-                handleConnectionDisconnection(channelId, userId, connectionContext);
+                // 执行初步断联逻辑
+                handleTemporaryDisconnection(channelId, userId);
+
+                // 安排延迟任务，30秒后检查用户状态
+                scheduleDelayedDisconnectionCheck(channelId, userId, connectionContext);
 
                 // 关闭连接
                 ctx.close();
@@ -189,6 +237,7 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
             return;
         }
 
+        boolean isReconnect = connectionManager.getPlayerByUserId(userId) != null;
         // 创建或更新Player对象
         Player player = createOrUpdatePlayer(userId, user);
         if (player == null) {
@@ -198,10 +247,17 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
             return;
         }
 
+
         // 创建ConnectionContext并管理连接
         ConnectionContext connectionContext = new NettyConnectionContext(ctx.channel());
         connectionContext.setUserId(userId);
         connectionManager.addConnection(channelId, connectionContext, player);
+
+
+        if(isReconnect) {
+            handleReconnection(userId, connectionContext);
+            return;
+        }
 
         // 发送欢迎消息
         sendWelcomeMessage(connectionContext, user);
@@ -213,36 +269,91 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
     }
 
     /**
-     * 处理连接断开的通用逻辑
+     * 处理初步断联逻辑
+     * 职责：断开连接状态，但保留用户的游戏和房间状态
      *
      * @param channelId 连接ID
      * @param userId 用户ID
-     * @param connectionContext 连接上下文
      */
-    private void handleConnectionDisconnection(String channelId, Long userId, ConnectionContext connectionContext) {
+    private void handleTemporaryDisconnection(String channelId, Long userId) {
         try {
-            if (connectionContext != null) {
-                // 移除连接并处理玩家离开房间
-                Long disconnectedUserId = connectionManager.removeConnection(channelId);
+            // 移除连接状态
+            Long disconnectedUserId = connectionManager.removeConnection(channelId);
 
-                if (disconnectedUserId != null) {
-                    try {
-                        roomService.leaveRoom(
-                            WebSocketMsg.response("disconnect", ModuleType.ROOM, CmdType.ROOM_LEAVE, null),
-                            connectionContext
-                        );
-                    } catch (Exception e) {
-                        log.error("处理玩家离开房间时发生异常: userId={}, error={}", disconnectedUserId, e.getMessage(), e);
-                    }
-                    log.info("玩家断线: userId={}, 状态保留", disconnectedUserId);
-                }
+            if (disconnectedUserId != null) {
+                log.info("初步断联完成: userId={}, channelId={}, 状态保留", disconnectedUserId, channelId);
             }
 
             // 广播更新后的在线用户列表
             connectionManager.broadcastAllOnlineUsers();
 
         } catch (Exception e) {
-            log.error("处理WebSocket连接关闭时发生异常: channelId={}, error={}", channelId, e.getMessage(), e);
+            log.error("处理初步断联时发生异常: channelId={}, userId={}, error={}", channelId, userId, e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 处理彻底断联逻辑
+     * 职责：清理所有状态，包括游戏状态、房间状态等
+     *
+     * @param channelId 连接ID
+     * @param userId 用户ID
+     * @param connectionContext 连接上下文
+     */
+    private void handlePermanentDisconnection(String channelId, Long userId, ConnectionContext connectionContext) {
+        try {
+            if (userId != null) {
+                // 检查玩家是否在游戏中
+                if (gameManager.isPlayerInGame(userId)) {
+                    try {
+                        Long gameId = gameManager.getGameByPlayer(userId).getGameId();
+                        LeaveGameRequest leaveGameRequest = new LeaveGameRequest();
+                        leaveGameRequest.setGameId(gameId);
+
+                        WebSocketMsg<LeaveGameRequest> leaveGameMsg = WebSocketMsg.response(
+                            "disconnect",
+                            ModuleType.GAME,
+                            CmdType.LEAVE_GAME,
+                            leaveGameRequest
+                        );
+
+                        gameService.leaveGame(leaveGameMsg, connectionContext);
+                        log.info("玩家彻底断联，已离开游戏: userId={}, gameId={}", userId, gameId);
+                    } catch (Exception e) {
+                        log.error("处理玩家离开游戏时发生异常: userId={}, error={}", userId, e.getMessage(), e);
+                    }
+                }
+
+                // 处理离开房间
+                if (connectionContext != null) {
+                    try {
+                        roomService.leaveRoom(
+                            WebSocketMsg.response("disconnect", ModuleType.ROOM, CmdType.ROOM_LEAVE, null),
+                            connectionContext
+                        );
+                    } catch (Exception e) {
+                        log.error("处理玩家离开房间时发生异常: userId={}, error={}", userId, e.getMessage(), e);
+                    }
+                }
+
+                // 清理UserStateManager中的用户状态
+                try {
+                    Player removedPlayer = connectionManager.getPlayerByUserId(userId);
+                    if (removedPlayer != null) {
+                        log.info("已清理用户状态: userId={}, username={}", userId, removedPlayer.getUsername());
+                    }
+                } catch (Exception e) {
+                    log.error("清理用户状态时发生异常: userId={}, error={}", userId, e.getMessage(), e);
+                }
+
+                log.info("彻底断联完成，所有状态已清理: userId={}", userId);
+            }
+
+            // 广播更新后的在线用户列表
+            connectionManager.broadcastAllOnlineUsers();
+
+        } catch (Exception e) {
+            log.error("处理彻底断联时发生异常: channelId={}, userId={}, error={}", channelId, userId, e.getMessage(), e);
         }
     }
 
@@ -310,7 +421,7 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
         ctx.writeAndFlush(closeFrame).addListener(future -> ctx.close());
     }
 
-    
+
     /**
      * 验证用户有效性
      */
@@ -376,7 +487,7 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
         connectionContext.sendJsonMessageAsync(welcomeMessage);
     }
 
-  
+
     /**
      * 发送WebSocket消息
      */
@@ -407,5 +518,124 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
     private String getRemoteAddress(ChannelHandlerContext ctx) {
         InetSocketAddress remoteAddress = (InetSocketAddress) ctx.channel().remoteAddress();
         return remoteAddress != null ? remoteAddress.getAddress().getHostAddress() : "unknown";
+    }
+
+    /**
+     * 安排延迟断开连接检查任务
+     *
+     * @param channelId 连接ID
+     * @param userId 用户ID
+     * @param connectionContext 连接上下文
+     */
+    private void scheduleDelayedDisconnectionCheck(String channelId, Long userId, ConnectionContext connectionContext) {
+        if (userId == null) {
+            log.warn("用户ID为空，无法安排延迟断开连接检查: channelId={}", channelId);
+            return;
+        }
+
+        scheduler.schedule(() -> {
+            try {
+                // 检查UserStateManager中的userStates是否还存储该用户的Player对象且用户状态为在线
+                Player player = connectionManager.getPlayerByUserId(userId);
+                if (player.isOnline()) {
+                    // 用户仍然在线，不需要执行清理操作
+                    log.info("用户仍然在线，无需执行清理操作: userId={}", userId);
+                } else {
+                    // 用户不在线，执行彻底断联清理操作
+                    log.info("用户已离线，执行彻底断联清理操作: userId={}", userId);
+                    handlePermanentDisconnection(channelId, userId, connectionContext);
+                }
+            } catch (Exception e) {
+                log.error("执行延迟断开连接检查时发生异常: userId={}, error={}", userId, e.getMessage(), e);
+            }
+        }, 30, TimeUnit.SECONDS);
+    }
+
+    /**
+     * 处理重连逻辑
+     * @param userId 用户ID
+     * @param connectionContext 连接上下文
+     */
+    private void handleReconnection(Long userId, ConnectionContext connectionContext) {
+        try {
+            // 创建重连信息对象
+            ReconnectionInfo reconnectionInfo = new ReconnectionInfo();
+
+            // 1. 填充大厅信息 - 所有重连用户都需要
+            java.util.List<Player> onlinePlayers = connectionManager.getAllOnlinePlayers();
+            OnlineListResponse onlineListResponse = new OnlineListResponse();
+            onlineListResponse.setOnlineCount(onlinePlayers.size());
+            onlineListResponse.setOnlineUsers(onlinePlayers.stream()
+                .filter(p -> p.getUsername() != null && !p.getUsername().trim().isEmpty())
+                .map(player1 -> {
+                    OnlineListResponse.OnlineUserVO userInfo = new OnlineListResponse.OnlineUserVO();
+                    userInfo.setUserId(player1.getUserId());
+                    userInfo.setUsername(player1.getUsername());
+                    userInfo.setStatus(player1.getStatusDescription());
+                    userInfo.setLocation(player1.getLocationDescription());
+                    userInfo.setNickName(player1.getNickName());
+                    return userInfo;
+                })
+                .collect(java.util.stream.Collectors.toList()));
+            reconnectionInfo.setOnlineListResponse(onlineListResponse);
+
+            // 2. 检查玩家是否在房间中
+            Room playerRoom = roomManager.getPlayerRoom(userId);
+            boolean inRoom = playerRoom != null;
+            boolean inGame = false;
+
+            if (inRoom) {
+                // 通过RoomVO获取房间信息
+                RoomVO roomVO = playerRoom.toRoomVO();
+                reconnectionInfo.setRoomId(roomVO.getRoomId());
+                reconnectionInfo.setRoomName(roomVO.getRoomName());
+                reconnectionInfo.setOwnerId(roomVO.getOwnerId());
+                reconnectionInfo.setRoomStatus(roomVO.getRoomStatus());
+                reconnectionInfo.setGameModeName(roomVO.getGameModeName());
+                reconnectionInfo.setCurrentPlayerCount(roomVO.getCurrentPlayerCount());
+                reconnectionInfo.setMaxPlayers(roomVO.getMaxPlayers());
+                reconnectionInfo.setAvailableSlots(roomVO.getAvailableSlots());
+                reconnectionInfo.setIsPrivate(roomVO.getIsPrivate());
+                reconnectionInfo.setDescription(roomVO.getDescription());
+                reconnectionInfo.setPlayers(roomVO.getPlayers());
+
+                // 3. 检查玩家是否在游戏中
+                Game playerGame = gameManager.getGameByPlayer(userId);
+                inGame = playerGame != null;
+
+                if (inGame) {
+                    // 填充游戏信息
+                    reconnectionInfo.setGameId(playerGame.getGameId());
+
+                    // 获取当前玩家的GamePlayer对象
+                    GamePlayer currentPlayerGamePlayer = playerGame.getPlayers().stream()
+                        .filter(gp -> gp.getPlayerId() == userId)
+                        .findFirst()
+                        .orElse(null);
+                    reconnectionInfo.setGamePlayers(currentPlayerGamePlayer);
+
+                    reconnectionInfo.setFirstPlayerId(playerGame.getCurrentRound().getCurrentPlayer().getPlayerId());
+                    reconnectionInfo.setTargetCardType(playerGame.getCurrentRound().getTargetCardType());
+                    reconnectionInfo.setRoundNumber(playerGame.getCurrentRound().getRoundNumber());
+                    reconnectionInfo.setPlayerIds(playerGame.getPlayers().stream()
+                        .map(GamePlayer::getPlayerId)
+                        .collect(java.util.stream.Collectors.toList()));
+                }
+            }
+
+            // 发送重连信息给用户
+            WebSocketMsg<ReconnectionInfo> reconnectionMsg = WebSocketMsg.push(
+                ModuleType.HALL,
+                CmdType.RECONNECT,
+                reconnectionInfo
+            );
+            connectionContext.sendJsonMessage(reconnectionMsg);
+
+            log.info("发送重连信息完成: userId={}, 在房间={}, 在游戏={}",
+                userId, inRoom, inGame);
+
+        } catch (Exception e) {
+            log.error("处理重连逻辑时发生异常: userId={}, error={}", userId, e.getMessage(), e);
+        }
     }
 }

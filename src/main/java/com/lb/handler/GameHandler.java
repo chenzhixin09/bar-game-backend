@@ -35,6 +35,10 @@ public class GameHandler {
                 return gameService.challenge(msg, connectionContext);
             }
 
+            case LEAVE_GAME -> {
+                return gameService.leaveGame(msg, connectionContext);
+            }
+
             default -> {
                 log.warn("游戏模块不支持的指令：cmd={}, requestId={}, connectionId={}",
                     msg.getCmd(), msg.getRequestId(), connectionContext.getId());
