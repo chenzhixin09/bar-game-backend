@@ -60,4 +60,10 @@ public class ReconnectionInfo {
     private int roundNumber;               // 当前轮次
 
     private List<Long> playerIds;         //座位顺序
+
+    private List<Long> handCards;       //其他玩家手牌数量
+
+    private List<Long> bulletCounts;    //其他玩家子弹数量
+
+
 }

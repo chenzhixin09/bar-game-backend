@@ -26,8 +26,8 @@ import com.lb.net.ConnectionContext;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
-
 import java.util.List;
+import static com.lb.entity.Room.RoomStatus.PLAYING;
 
 @Component
 @Slf4j
@@ -205,6 +205,7 @@ public class GameService {
                 );
             }
             game.startGame();
+            currentRoom.setRoomStatus(PLAYING);
 
             // 先向所有玩家广播座位信息
             PlayerSeatsVO seatsVO = new PlayerSeatsVO();

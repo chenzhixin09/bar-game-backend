@@ -2,10 +2,8 @@ package com.lb.message.vo.game;
 
 import com.lb.entity.game.CardType;
 import com.lb.entity.game.GamePlayer;
-import com.lb.entity.game.Round;
 import lombok.Data;
 
-import java.util.List;
 
 @Data
 public class StartGameVO {

@@ -62,6 +62,15 @@ public class GamePlayer {
         return handCards.isEmpty();
     }
 
+    /**
+     * 计算当前剩余的子弹数量
+     * @return 剩余子弹数，指针指向0还剩6发，指向1还剩5发，以此类推
+     */
+    public Long getBulletCount() {
+        // 从当前槽位开始，计算还剩下多少个槽位没有检查过
+        return (long) (6 - currentSlot);
+    }
+
         /**
      * 清理玩家状态，解除所有对象引用以便GC回收
      * 确保没有内存泄漏

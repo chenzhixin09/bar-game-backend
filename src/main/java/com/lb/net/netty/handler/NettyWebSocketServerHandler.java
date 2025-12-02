@@ -620,12 +620,22 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
                     reconnectionInfo.setPlayerIds(playerGame.getPlayers().stream()
                         .map(GamePlayer::getPlayerId)
                         .collect(java.util.stream.Collectors.toList()));
+
+                    // 填充所有玩家手牌数量（按座位顺序）
+                    reconnectionInfo.setHandCards(playerGame.getPlayers().stream()
+                        .map(gp -> (long) gp.getHandCards().size())
+                        .collect(java.util.stream.Collectors.toList()));
+
+                    // 填充所有玩家子弹数量（按座位顺序）
+                    reconnectionInfo.setBulletCounts(playerGame.getPlayers().stream()
+                        .map(GamePlayer::getBulletCount)
+                        .collect(java.util.stream.Collectors.toList()));
                 }
             }
 
             // 发送重连信息给用户
             WebSocketMsg<ReconnectionInfo> reconnectionMsg = WebSocketMsg.push(
-                ModuleType.HALL,
+                ModuleType.SYSTEM,
                 CmdType.RECONNECT,
                 reconnectionInfo
             );

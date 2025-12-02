@@ -437,7 +437,6 @@ public class Player {
         this.connectionStatus = ConnectionStatus.CONNECTED;
         if (this.playerStatus == PlayerStatus.OFFLINE) {
             this.playerStatus = PlayerStatus.ONLINE;
-            this.locationType = LocationType.LOBBY;
         }
     }
 
