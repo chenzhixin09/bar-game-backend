@@ -63,7 +63,6 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
     private  GameService gameService;
     private  GameManager gameManager;
     private  RoomManager roomManager;
-    private  HallService hallService;
     private  Dispatcher dispatcher;
     private  final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -99,11 +98,6 @@ public class NettyWebSocketServerHandler extends SimpleChannelInboundHandler<Web
     @Autowired
     public void setRoomManager(RoomManager roomManager) {
         this.roomManager = roomManager;
-    }
-
-    @Autowired
-    public void setHallService(HallService hallService) {
-        this.hallService = hallService;
     }
 
     @Autowired

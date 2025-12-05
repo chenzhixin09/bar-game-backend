@@ -1,5 +1,8 @@
 package com.lb.entity.game;
 
+import com.lb.entity.Player;
+import com.lb.util.SpringContextHolder;
+import com.lb.manager.ConnectionManager;
 import lombok.Data;
 
 import java.util.*;
@@ -149,26 +152,51 @@ public class Game {
 
     /**
      * 游戏结束时清理所有状态，解除所有对象引用以便GC回收
-     * 确保没有内存泄漏
+     * 确保没有内存泄漏，同时更新玩家状态
      */
     public void endGame() {
         System.out.println("开始清理游戏状态， gameId: " + gameId);
 
         try {
-            // 1. 重置游戏状态
-            this.status = GameStatus.WAITING;
+            // 获取ConnectionManager来更新玩家状态
+            ConnectionManager connectionManager = SpringContextHolder.getConnectionManager();
 
-            // 2. 清理玩家列表
+            // 1. 更新所有玩家的状态：将LocationType从GAME改回ROOM
             if (players != null) {
-                // 清理每个玩家的内部状态
-                for (GamePlayer player : players) {
-                    if (player != null) {
-                        player.clearPlayerState();
+                for (GamePlayer gamePlayer : players) {
+                    if (gamePlayer != null) {
+                        try {
+                            // 通过ConnectionManager获取对应的Player对象
+                            Player player = connectionManager.getPlayerByUserId(gamePlayer.getPlayerId());
+                            if (player != null&&player.getLocationType().equals(Player.LocationType.GAME)) {
+                                // 更新位置：从游戏中回到房间
+                                player.setLocationType(Player.LocationType.ROOM);
+                                // 清理游戏相关数据
+                                player.setSessionId(null);
+                                player.setSeatNumber(-1);
+                                player.setHandCards(null);
+                                player.setActionHistory(null);
+
+                                System.out.println("玩家状态已更新， playerId: " + gamePlayer.getPlayerId() +
+                                                 ", LocationType: ROOM");
+                            }
+                        } catch (Exception e) {
+                            System.err.println("更新玩家状态失败， playerId: " + gamePlayer.getPlayerId() +
+                                             ", error: " + e.getMessage());
+                        }
+
+                        // 清理GamePlayer内部状态
+                        gamePlayer.clearPlayerState();
                     }
                 }
+
+                // 清理玩家列表
                 players.clear();
                 players = null;
             }
+
+            // 2. 重置游戏状态
+            this.status = GameStatus.WAITING;
 
             // 3. 清理玩家映射表
             if (playerMap != null) {

@@ -1,5 +1,6 @@
 package com.lb.util;
 
+import com.lb.manager.ConnectionManager;
 import com.lb.manager.GameManager;
 import com.lb.manager.RoomManager;
 import com.lb.manager.UserStateManager;
@@ -79,6 +80,10 @@ public class SpringContextHolder implements ApplicationContextAware {
 
     public static GameManager getGameManager() {
         return getBean(GameManager.class);
+    }
+
+    public static ConnectionManager getConnectionManager() {
+        return getBean(ConnectionManager.class);
     }
 
     /**

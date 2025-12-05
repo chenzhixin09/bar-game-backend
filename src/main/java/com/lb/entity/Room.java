@@ -406,7 +406,6 @@ public class Room {
         PlayerVO playerVO = new PlayerVO();
         playerVO.setPlayerId(player.getUserId());
         playerVO.setNickname(player.getNickName() != null ? player.getNickName() : player.getUsername());
-        playerVO.setStatus(player.getPlayerStatus() != null ? player.getPlayerStatus().getDescription() : null);
         // Player类中没有avatar字段，暂时设置为null，可以后续扩展
         playerVO.setAvatar(null);
         playerVO.setIsPrepared(player.isPrepared());
